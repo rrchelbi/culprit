@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/rrchelbi/whyfile/internal/origin"
-	"github.com/rrchelbi/whyfile/internal/scan"
+	"github.com/rrchelbi/culprit/internal/origin"
+	"github.com/rrchelbi/culprit/internal/scan"
 )
 
 const me = 1000

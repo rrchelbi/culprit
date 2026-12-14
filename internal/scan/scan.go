@@ -14,7 +14,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/rrchelbi/whyfile/internal/proc"
+	"github.com/rrchelbi/culprit/internal/proc"
 )
 
 type Target struct {

@@ -1,4 +1,4 @@
-module github.com/rrchelbi/whyfile
+module github.com/rrchelbi/culprit
 
 go 1.27.3
 

@@ -9,7 +9,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/rrchelbi/whyfile/internal/proc"
+	"github.com/rrchelbi/culprit/internal/proc"
 	"golang.org/x/sys/unix"
 )
 

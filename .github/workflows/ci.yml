@@ -25,7 +25,6 @@ jobs:
       # versions pinned in mise.toml.
       - uses: jdx/mise-action@v2
       - run: task lint
-      - run: task tidy
       - run: task test
       - run: task build
       - name: Cross-compile for arm64

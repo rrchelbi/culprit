@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/rrchelbi/whyfile/internal/output"
+	"github.com/rrchelbi/culprit/internal/output"
 )
 
 func TestRunJSON(t *testing.T) {
@@ -68,7 +68,7 @@ func TestRunUsage(t *testing.T) {
 
 func TestRunMissingFile(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	if ec := run([]string{"/nonexistent/whyfile"}, &stdout, &stderr); ec != ExitFailure {
+	if ec := run([]string{"/nonexistent/culprit"}, &stdout, &stderr); ec != ExitFailure {
 		t.Errorf("exit %d, want %d", ec, ExitFailure)
 	}
 }

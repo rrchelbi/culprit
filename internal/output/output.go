@@ -10,10 +10,10 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/rrchelbi/whyfile/internal/advise"
-	"github.com/rrchelbi/whyfile/internal/growth"
-	"github.com/rrchelbi/whyfile/internal/origin"
-	"github.com/rrchelbi/whyfile/internal/scan"
+	"github.com/rrchelbi/culprit/internal/advise"
+	"github.com/rrchelbi/culprit/internal/growth"
+	"github.com/rrchelbi/culprit/internal/origin"
+	"github.com/rrchelbi/culprit/internal/scan"
 )
 
 type Entry struct {
@@ -115,7 +115,7 @@ func writeGrowth(w io.Writer, g growth.Result) {
 
 func writeAdvice(w io.Writer, advice []advise.Advice) {
 	fmt.Fprintln(w)
-	fmt.Fprintln(w, "To stop it (whyfile has not run any of these):")
+	fmt.Fprintln(w, "To stop it (culprit has not run any of these):")
 	for _, a := range advice {
 		pids := make([]string, len(a.PIDs))
 		for i, pid := range a.PIDs {

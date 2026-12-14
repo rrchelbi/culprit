@@ -1,4 +1,4 @@
-// Package version reports the build version of whyfile
+// Package version reports the build version of culprit
 package version
 
 import (
@@ -7,7 +7,7 @@ import (
 	"runtime/debug"
 )
 
-// Set at build time with -ldflags "-X github.com/rrchelbi/whyfile/internal/version.Version=..."
+// Set at build time with -ldflags "-X github.com/rrchelbi/culprit/internal/version.Version=..."
 var (
 	Version = ""
 	Commit  = ""
@@ -45,5 +45,5 @@ func Get() Info {
 }
 
 func (i Info) String() string {
-	return fmt.Sprintf("whyfile %s (commit %s, %s)", i.Version, i.Commit, i.GoVersion)
+	return fmt.Sprintf("culprit %s (commit %s, %s)", i.Version, i.Commit, i.GoVersion)
 }

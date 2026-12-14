@@ -1,9 +1,9 @@
 //go:build integration
 
-// These tests start the scripts in offenders/ and check what whyfile says
+// These tests start the scripts in offenders/ and check what culprit says
 // about them. They start user services and containers, so they only run
-// with: go test -tags integration ./cmd/whyfile
-// The cron test also edits your crontab and needs WHYFILE_TEST_CRON=1.
+// with: go test -tags integration ./cmd/culprit
+// The cron test also edits your crontab and needs CULPRIT_TEST_CRON=1.
 package main
 
 import (
@@ -18,9 +18,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rrchelbi/whyfile/internal/advise"
-	"github.com/rrchelbi/whyfile/internal/origin"
-	"github.com/rrchelbi/whyfile/internal/output"
+	"github.com/rrchelbi/culprit/internal/advise"
+	"github.com/rrchelbi/culprit/internal/origin"
+	"github.com/rrchelbi/culprit/internal/output"
 )
 
 func offender(name string) string {
@@ -32,7 +32,7 @@ func offender(name string) string {
 }
 
 func uniqueName() string {
-	return "whyfile-offender-" + strconv.Itoa(os.Getpid())
+	return "culprit-offender-" + strconv.Itoa(os.Getpid())
 }
 
 func logFile(t *testing.T) string {
@@ -57,7 +57,7 @@ func startBackground(t *testing.T, script, log string) *exec.Cmd {
 func runSetup(t *testing.T, script string, args ...string) {
 	t.Helper()
 	cmd := exec.Command(offender(script), args...)
-	cmd.Env = append(os.Environ(), "WHYFILE_OFFENDER="+uniqueName())
+	cmd.Env = append(os.Environ(), "CULPRIT_OFFENDER="+uniqueName())
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Skipf("%s: %v\n%s", script, err, out)
 	}
@@ -73,15 +73,15 @@ func waitUntilWritten(t *testing.T, path string, within time.Duration) {
 	t.Fatalf("nothing was written to %s within %s", path, within)
 }
 
-func whyfile(t *testing.T, args ...string) output.Report {
+func culprit(t *testing.T, args ...string) output.Report {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
 	if ec := run(append([]string{"--json", "--sample", "1s"}, args...), &stdout, &stderr); ec != ExitOK {
-		t.Fatalf("whyfile %v: exit %d: %s", args, ec, stderr.String())
+		t.Fatalf("culprit %v: exit %d: %s", args, ec, stderr.String())
 	}
 	var r output.Report
 	if err := json.Unmarshal(stdout.Bytes(), &r); err != nil {
-		t.Fatalf("whyfile output is not JSON: %v", err)
+		t.Fatalf("culprit output is not JSON: %v", err)
 	}
 	return r
 }
@@ -118,7 +118,7 @@ func TestSteadyWriter(t *testing.T) {
 	cmd := startBackground(t, "steady.sh", log)
 	waitUntilWritten(t, log, 5*time.Second)
 
-	r := whyfile(t, "-w", log)
+	r := culprit(t, "-w", log)
 	i := slices.IndexFunc(r.Entries, func(e output.Entry) bool { return e.Process.PID == cmd.Process.Pid })
 	if i < 0 {
 		t.Fatalf("steady.sh (PID %d) not found: %+v", cmd.Process.Pid, r.Entries)
@@ -137,7 +137,7 @@ func TestReopeningWriter(t *testing.T) {
 	startBackground(t, "reopen.sh", log)
 	waitUntilWritten(t, log, 5*time.Second)
 
-	if r := whyfile(t, log); r.Growth == nil || r.Growth.BytesPerSecond <= 0 {
+	if r := culprit(t, log); r.Growth == nil || r.Growth.BytesPerSecond <= 0 {
 		t.Errorf("growth = %+v, want the file to grow", r.Growth)
 	}
 }
@@ -148,7 +148,7 @@ func TestServiceWithRestartAlways(t *testing.T) {
 	t.Cleanup(func() { exec.Command("systemctl", "--user", "stop", uniqueName()).Run() })
 	waitUntilWritten(t, log, 5*time.Second)
 
-	r := whyfile(t, "-w", log)
+	r := culprit(t, "-w", log)
 	if e := entryFor(t, r, origin.KindUserService); e.Origin.Unit != uniqueName()+".service" {
 		t.Errorf("unit = %q", e.Origin.Unit)
 	}
@@ -164,7 +164,7 @@ func TestDockerContainer(t *testing.T) {
 	t.Cleanup(func() { exec.Command("docker", "rm", "-f", uniqueName()).Run() })
 	waitUntilWritten(t, log, 15*time.Second)
 
-	r := whyfile(t, "-w", log)
+	r := culprit(t, "-w", log)
 	if e := entryFor(t, r, origin.KindContainer); e.Origin.Runtime != "docker" {
 		t.Errorf("runtime = %q", e.Origin.Runtime)
 	}
@@ -172,15 +172,15 @@ func TestDockerContainer(t *testing.T) {
 }
 
 func TestCronJob(t *testing.T) {
-	if os.Getenv("WHYFILE_TEST_CRON") != "1" {
-		t.Skip("edits your crontab; set WHYFILE_TEST_CRON=1 to run")
+	if os.Getenv("CULPRIT_TEST_CRON") != "1" {
+		t.Skip("edits your crontab; set CULPRIT_TEST_CRON=1 to run")
 	}
 	log := logFile(t)
 	runSetup(t, "cron.sh", "install", log)
 	t.Cleanup(func() { exec.Command(offender("cron.sh"), "remove").Run() })
 	waitUntilWritten(t, log, 70*time.Second)
 
-	r := whyfile(t, "-w", log)
+	r := culprit(t, "-w", log)
 	entryFor(t, r, origin.KindCron)
-	adviceWith(t, r, "crontab -e", "whyfile-offender")
+	adviceWith(t, r, "crontab -e", "culprit-offender")
 }

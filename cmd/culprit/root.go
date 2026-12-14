@@ -6,11 +6,11 @@ import (
 	"io"
 	"time"
 
-	"github.com/rrchelbi/whyfile/internal/advise"
-	"github.com/rrchelbi/whyfile/internal/growth"
-	"github.com/rrchelbi/whyfile/internal/origin"
-	"github.com/rrchelbi/whyfile/internal/output"
-	"github.com/rrchelbi/whyfile/internal/scan"
+	"github.com/rrchelbi/culprit/internal/advise"
+	"github.com/rrchelbi/culprit/internal/growth"
+	"github.com/rrchelbi/culprit/internal/origin"
+	"github.com/rrchelbi/culprit/internal/output"
+	"github.com/rrchelbi/culprit/internal/scan"
 	"github.com/spf13/cobra"
 )
 
@@ -45,9 +45,9 @@ func run(args []string, stdout, stderr io.Writer) ExitCode {
 	case errors.Is(err, ErrSilent):
 		return ExitFailure
 	}
-	fmt.Fprintf(stderr, "whyfile: %v\n", err)
+	fmt.Fprintf(stderr, "culprit: %v\n", err)
 	if _, ok := errors.AsType[UsageError](err); ok {
-		fmt.Fprintln(stderr, "Run 'whyfile --help' for usage.")
+		fmt.Fprintln(stderr, "Run 'culprit --help' for usage.")
 		return ExitUsage
 	}
 	return ExitFailure
@@ -63,9 +63,9 @@ func rootCmd() *cobra.Command {
 		sample time.Duration
 	)
 	cmd := &cobra.Command{
-		Use:   "whyfile <path>",
+		Use:   "culprit <path>",
 		Short: "Find which processes are writing to a file",
-		Long: `whyfile lists the processes that hold a file open, with their user,
+		Long: `culprit lists the processes that hold a file open, with their user,
 command line and origin: a systemd service, a container, a cron job, an SSH
 login or a manual run. Use -w to keep only those writing to it.
 
@@ -125,7 +125,7 @@ It only prints these commands and never runs them.`,
 			}
 			if res.Denied > 0 {
 				fmt.Fprintf(cmd.ErrOrStderr(),
-					"whyfile: warning: could not read the open files of %d processes; run as root to see them all\n",
+					"culprit: warning: could not read the open files of %d processes; run as root to see them all\n",
 					res.Denied)
 			}
 			return nil

@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/rrchelbi/whyfile/internal/proc"
+	"github.com/rrchelbi/culprit/internal/proc"
 )
 
 type Kind string

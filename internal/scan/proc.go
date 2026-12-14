@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"syscall"
 
-	"github.com/rrchelbi/whyfile/internal/proc"
+	"github.com/rrchelbi/culprit/internal/proc"
 )
 
 func readHandle(pid, fd int) (Handle, error) {

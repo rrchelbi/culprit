@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/rrchelbi/whyfile/internal/scan"
+	"github.com/rrchelbi/culprit/internal/scan"
 )
 
 func TestHumanBytes(t *testing.T) {

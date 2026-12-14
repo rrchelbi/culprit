@@ -1,6 +1,6 @@
 #!/bin/sh
 # Deletes its log but keeps writing to it: the space is only freed when the
-# process exits. whyfile finds these from Milestone 5 on.
+# process exits. culprit finds these from Milestone 5 on.
 set -eu
 log=${1:?usage: deleter.sh <file>}
 exec 3>>"$log"

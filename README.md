@@ -1,16 +1,16 @@
-# whyfile
+# culprit
 
-A file is filling up your disk. `whyfile <path>` tells you **who** is writing
+A file is filling up your disk. `culprit <path>` tells you **who** is writing
 to it, **what started them**, **how fast** it grows, and **how to stop them**.
 
 Linux only.
 
 ```
-$ whyfile -w /var/log/demo/app.log
+$ culprit -w /var/log/demo/app.log
 /var/log/demo/app.log (device 0:33, inode 3550)
 
 PID    PPID   USER  FD  MODE        WRITING  ORIGIN                                 COMMAND
-10371  1384   rr3d  3   w (append)  yes      user service whyfile-offender.service  /bin/sh offenders/steady.sh /var/log/demo/app.log
+10371  1384   rr3d  3   w (append)  yes      user service culprit-offender.service  /bin/sh offenders/steady.sh /var/log/demo/app.log
 10464  10434  rr3d  3   w (append)  yes      docker b5f8794ca7e6                    sh -c exec 3>>'/logs/app.log'; while :; do echo container >&3; sleep 0.1; done
 10516  10247  rr3d  3   w (append)  yes      ssh                                    /bin/sh offenders/steady.sh /var/log/demo/app.log
 10613  10464  rr3d  3   w (append)  idle     docker b5f8794ca7e6                    sleep 0.1
@@ -18,15 +18,15 @@ PID    PPID   USER  FD  MODE        WRITING  ORIGIN                             
 Growth:  +262 B/s over 3.0s (1.3 KiB → 2.1 KiB)
 Disk:    1.7 GiB available, full in about 79 days at this rate
 
-To stop it (whyfile has not run any of these):
+To stop it (culprit has not run any of these):
 
-  user service whyfile-offender.service, PID 10371
-    $ systemctl --user stop whyfile-offender.service
+  user service culprit-offender.service, PID 10371
+    $ systemctl --user stop culprit-offender.service
     Restart=always: killing its processes would only restart them.
 
   docker b5f8794ca7e6, PIDs 10464 10613
-    $ docker stop whyfile-offender
-    Restart policy always: it comes back when Docker restarts; docker update --restart=no whyfile-offender prevents that.
+    $ docker stop culprit-offender
+    Restart policy always: it comes back when Docker restarts; docker update --restart=no culprit-offender prevents that.
 
   ssh, PID 10516
     $ kill 10516
@@ -37,7 +37,7 @@ To stop it (whyfile has not run any of these):
 Needs Go 1.27 or later.
 
 ```
-go build -o bin/whyfile ./cmd/whyfile
+go build -o bin/culprit ./cmd/culprit
 ```
 
 Or, with [Task](https://taskfile.dev), `task build`, which also stamps the
@@ -47,17 +47,17 @@ in `mise.toml`; `mise install` gets them.
 ## Usage
 
 ```
-whyfile [flags] <path>
+culprit [flags] <path>
 
   -w, --writers         only show descriptors open for writing
       --json            print the result as JSON
       --sample duration how long to watch the file grow; 0 to skip (default 3s)
 ```
 
-Run it as root to see every process. Without root, whyfile cannot read the
+Run it as root to see every process. Without root, culprit cannot read the
 open files of other users' processes; it says how many it skipped.
 
-whyfile only prints the commands to stop a writer. It never runs them.
+culprit only prints the commands to stop a writer. It never runs them.
 
 ## What it reports
 
@@ -103,7 +103,7 @@ to write to:
 | Script | Writes | Shows |
 |---|---|---|
 | `steady.sh` | a line every 100 ms, file held open | a manual run |
-| `reopen.sh` | a line every 100 ms with `>>` | a writer whyfile can't catch open |
+| `reopen.sh` | a line every 100 ms with `>>` | a writer culprit can't catch open |
 | `service.sh` | `steady.sh` as a user service with `Restart=always` | a service that comes back when killed |
 | `container.sh` | from a Docker container with `--restart always` | a container |
 | `cron.sh install` | `steady.sh` every minute from your crontab | a cron job (`cron.sh remove` undoes it) |
@@ -111,8 +111,8 @@ to write to:
 
 ```
 offenders/service.sh /tmp/demo.log
-whyfile /tmp/demo.log
-systemctl --user stop whyfile-offender
+culprit /tmp/demo.log
+systemctl --user stop culprit-offender
 ```
 
 ## Tests
@@ -120,16 +120,16 @@ systemctl --user stop whyfile-offender
 ```
 task test               # unit tests, with the race detector
 task test:integration   # also runs the offenders; needs systemd user services and Docker
-task lint               # gofmt, go vet, golangci-lint, shellcheck, actionlint
-task ci                 # lint, tidy check, tests and build, as CI runs them
-WHYFILE_TEST_CRON=1 go test -tags integration -run Cron ./cmd/whyfile   # edits your crontab
+task lint               # gofmt, go mod tidy, go vet, golangci-lint, shellcheck, actionlint
+task ci                 # lint, tests and build, as CI runs them
+CULPRIT_TEST_CRON=1 go test -tags integration -run Cron ./cmd/culprit   # edits your crontab
 ```
 
-CI (`.github/workflows/ci.yml`) runs `task lint`, `task tidy`, `task test` and
+CI (`.github/workflows/ci.yml`) runs `task lint`, `task test` and
 the amd64 and arm64 builds, and the integration tests in a separate job.
 
 ## Not yet
 
 - Deleted files that are still held open, memory-mapped files, and a directory
-  mode such as `whyfile /var/log`.
+  mode such as `culprit /var/log`.
 - `--watch`, using fanotify to catch writers too short-lived for a scan.

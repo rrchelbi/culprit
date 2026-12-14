@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/rrchelbi/whyfile/internal/origin"
+	"github.com/rrchelbi/culprit/internal/origin"
 )
 
 var shells = []string{"sh", "bash", "dash", "zsh"}
