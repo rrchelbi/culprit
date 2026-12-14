@@ -123,13 +123,24 @@ func TestSteadyWriter(t *testing.T) {
 	if i < 0 {
 		t.Fatalf("steady.sh (PID %d) not found: %+v", cmd.Process.Pid, r.Entries)
 	}
-	if k := r.Entries[i].Origin.Kind; k != origin.KindManual && k != origin.KindSSH {
-		t.Errorf("origin = %s, want manual or ssh", k)
+	// steady.sh is our child, so it shares our cgroup and parent chain: on a
+	// laptop that makes it a manual run, on a CI runner part of the runner's
+	// service.
+	want, err := origin.Detect(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := r.Entries[i].Origin.String(); got != want.String() {
+		t.Errorf("origin = %q, want %q like the test itself", got, want)
 	}
 	if r.Growth == nil || r.Growth.BytesPerSecond <= 0 || !r.Growth.IsActive(cmd.Process.Pid, 3) {
 		t.Errorf("growth = %+v, want steady.sh active", r.Growth)
 	}
-	adviceWith(t, r, "kill "+strconv.Itoa(cmd.Process.Pid), "")
+	if !slices.ContainsFunc(r.Advice, func(a advise.Advice) bool {
+		return slices.Contains(a.PIDs, cmd.Process.Pid) && len(a.Commands) > 0
+	}) {
+		t.Errorf("no advice covers steady.sh: %+v", r.Advice)
+	}
 }
 
 func TestReopeningWriter(t *testing.T) {

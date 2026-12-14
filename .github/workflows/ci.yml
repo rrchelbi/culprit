@@ -17,13 +17,13 @@ jobs:
     name: Lint, test and build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-go@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       # Installs task, golangci-lint, shellcheck and actionlint at the
       # versions pinned in mise.toml.
-      - uses: jdx/mise-action@v2
+      - uses: jdx/mise-action@v5
       - run: task lint
       - run: task test
       - run: task build
@@ -34,11 +34,11 @@ jobs:
     name: Integration tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-go@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - uses: jdx/mise-action@v2
+      - uses: jdx/mise-action@v5
       # The service tests need systemd-run --user. Without a user manager
       # they would skip and pass silently, so fail here instead.
       - name: Start a systemd user manager
