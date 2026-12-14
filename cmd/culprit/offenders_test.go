@@ -234,3 +234,35 @@ func waitUntilHeldDeleted(t *testing.T, pid, fd int, within time.Duration) {
 	}
 	t.Fatalf("PID %d did not hold a deleted file on fd %d within %s", pid, fd, within)
 }
+
+func TestDirectoryOfWriters(t *testing.T) {
+	dir := t.TempDir()
+	steady := filepath.Join(dir, "steady.log")
+	reopened := filepath.Join(dir, "logs", "reopen.log")
+	if err := os.MkdirAll(filepath.Dir(reopened), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := startBackground(t, "steady.sh", steady)
+	startBackground(t, "reopen.sh", reopened)
+	waitUntilWritten(t, steady, 5*time.Second)
+	waitUntilWritten(t, reopened, 5*time.Second)
+
+	var stdout, stderr bytes.Buffer
+	if ec := run(context.Background(), []string{"--json", "--sample", "1s", dir}, &stdout, &stderr); ec != ExitFound {
+		t.Fatalf("exit %d: %s", ec, stderr.String())
+	}
+	var d report.Directory
+	if err := json.Unmarshal(stdout.Bytes(), &d); err != nil {
+		t.Fatal(err)
+	}
+	byPath := map[string]report.Report{}
+	for _, r := range d.Files {
+		byPath[r.Target.Path] = r
+	}
+	if r, ok := byPath[steady]; !ok || len(r.Entries) == 0 || r.Entries[0].Process.PID != cmd.Process.Pid {
+		t.Errorf("steady.sh's log: %+v", r)
+	}
+	if r, ok := byPath[reopened]; !ok || len(r.Entries) != 0 || r.Growth == nil || r.Growth.BytesPerSecond <= 0 {
+		t.Errorf("reopen.sh's log should grow with no holder: %+v", r)
+	}
+}

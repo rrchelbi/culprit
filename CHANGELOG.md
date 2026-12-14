@@ -13,6 +13,9 @@ Each release's section here becomes its GitHub release notes.
   the space at once without stopping anything. A directory keeps only the
   files that were under it.
 - A path that no longer exists now suggests `culprit --deleted`.
+- `culprit <dir>` reports every file under a directory that a process holds
+  open, with the same origin, growth and advice as for a single file, plus the
+  files that grew while no process held them. Fastest growing first.
 
 ## [v0.1.0] - 2026-12-14
 

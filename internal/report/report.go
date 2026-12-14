@@ -3,10 +3,12 @@
 package report
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -48,11 +50,10 @@ type Options struct {
 
 const sampleInterval = 250 * time.Millisecond
 
+// DirectoryError tells the caller to use BuildDirectory instead.
 type DirectoryError struct{ Path string }
 
-func (e DirectoryError) Error() string {
-	return e.Path + " is a directory; directory mode is not supported yet"
-}
+func (e DirectoryError) Error() string { return e.Path + " is a directory" }
 
 // Build fails only when the file cannot be examined at all. Processes that
 // exit during the investigation are left out.
@@ -92,8 +93,7 @@ func BuildDeleted(ctx context.Context, under string, opts Options) (Deleted, err
 	}
 
 	d := Deleted{Files: []Report{}, Denied: res.Denied}
-	var samplePaths []string
-	var sampleWriters [][]growth.Descriptor
+	var jobs []sampleJob
 	for _, f := range res.Files {
 		if under != "" && !isUnder(f.Target.Path, under) {
 			continue
@@ -108,24 +108,90 @@ func BuildDeleted(ctx context.Context, under string, opts Options) (Deleted, err
 		r.Denied = 0
 		d.Files = append(d.Files, r)
 		d.DiskUsage += f.Target.DiskUsage
-		samplePaths = append(samplePaths, proc.Path(holder.PID, "fd", strconv.Itoa(fd)))
-		sampleWriters = append(sampleWriters, writers)
+		jobs = append(jobs, sampleJob{proc.Path(holder.PID, "fd", strconv.Itoa(fd)), writers})
 	}
-
 	if opts.Sample > 0 {
-		var wg sync.WaitGroup
-		for i := range d.Files {
-			wg.Go(func() {
-				// A file whose holders all exit meanwhile cannot be sampled;
-				// it is still reported, without growth.
-				if g, err := growth.Measure(ctx, samplePaths[i], opts.Sample, sampleInterval, sampleWriters[i]); err == nil {
-					d.Files[i].Growth = &g
-				}
-			})
-		}
-		wg.Wait()
+		sampleAll(ctx, d.Files, jobs, opts.Sample)
 	}
 	return d, nil
+}
+
+type Directory struct {
+	Path  string   `json:"path"`
+	Files []Report `json:"files"`
+	// Unreadable counts subdirectories that could not be listed.
+	Unreadable int `json:"unreadable_dirs"`
+	Denied     int `json:"denied"`
+}
+
+// BuildDirectory reports every file under dir that a process holds open and,
+// when sampling, the others that grew anyway because their writer opens and
+// closes them each time. Files growing fastest come first.
+func BuildDirectory(ctx context.Context, dir string, opts Options) (Directory, error) {
+	walkedAt := time.Now()
+	res, err := scan.Directory(dir, scan.Options{WritersOnly: opts.WritersOnly})
+	if err != nil {
+		return Directory{}, err
+	}
+	if dir, err = filepath.Abs(dir); err != nil {
+		return Directory{}, err
+	}
+
+	d := Directory{Path: dir, Files: []Report{}, Unreadable: res.Unreadable, Denied: res.Denied}
+	var jobs []sampleJob
+	for _, f := range res.Held {
+		r, writers := assemble(f)
+		if len(r.Entries) == 0 {
+			continue
+		}
+		r.Denied = 0
+		d.Files = append(d.Files, r)
+		jobs = append(jobs, sampleJob{f.Target.Path, writers})
+	}
+	if opts.Sample == 0 {
+		return d, nil
+	}
+
+	sampleAll(ctx, d.Files, jobs, opts.Sample)
+	for _, t := range res.Unheld {
+		g, err := growth.Between(t.Path, t.Ino, t.Size, walkedAt)
+		if err != nil || g.BytesPerSecond <= 0 {
+			continue
+		}
+		g.Interrupted = ctx.Err() != nil
+		d.Files = append(d.Files, Report{Target: t, Entries: []Entry{}, Growth: &g, Advice: []advise.Advice{}})
+	}
+	slices.SortStableFunc(d.Files, func(a, b Report) int {
+		return cmp.Or(cmp.Compare(rate(b), rate(a)), cmp.Compare(b.Target.DiskUsage, a.Target.DiskUsage))
+	})
+	return d, nil
+}
+
+func rate(r Report) float64 {
+	if r.Growth == nil {
+		return 0
+	}
+	return r.Growth.BytesPerSecond
+}
+
+type sampleJob struct {
+	path    string
+	writers []growth.Descriptor
+}
+
+// sampleAll measures every file at once, so the whole run takes one sampling
+// period. A file whose holders all exit meanwhile cannot be sampled; it is
+// still reported, without growth.
+func sampleAll(ctx context.Context, files []Report, jobs []sampleJob, period time.Duration) {
+	var wg sync.WaitGroup
+	for i, job := range jobs {
+		wg.Go(func() {
+			if g, err := growth.Measure(ctx, job.path, period, sampleInterval, job.writers); err == nil {
+				files[i].Growth = &g
+			}
+		})
+	}
+	wg.Wait()
 }
 
 func assemble(res scan.Result) (Report, []growth.Descriptor) {
