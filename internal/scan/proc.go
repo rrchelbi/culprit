@@ -1,18 +1,18 @@
 package scan
 
 import (
-	"bytes"
 	"fmt"
 	"os"
 	"os/user"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
+
+	"github.com/rrchelbi/whyfile/internal/proc"
 )
 
 func readFDInfo(pid, fd int) (Handle, error) {
-	b, err := os.ReadFile(filepath.Join(procRoot, strconv.Itoa(pid), "fdinfo", strconv.Itoa(fd)))
+	b, err := os.ReadFile(proc.Path(pid, "fdinfo", strconv.Itoa(fd)))
 	if err != nil {
 		return Handle{}, err
 	}
@@ -55,20 +55,12 @@ func parseFDInfo(fd int, s string) (Handle, error) {
 }
 
 func readProcess(pid int, userNames map[int]string) (Process, error) {
-	dir := filepath.Join(procRoot, strconv.Itoa(pid))
-	status, err := os.ReadFile(filepath.Join(dir, "status"))
+	st, err := proc.ReadStatus(pid)
 	if err != nil {
 		return Process{}, err
 	}
-	p, err := parseStatus(string(status))
-	if err != nil {
-		return Process{}, err
-	}
-	p.PID = pid
-
-	if cmdline, err := os.ReadFile(filepath.Join(dir, "cmdline")); err == nil {
-		p.Cmdline = parseCmdline(cmdline)
-	}
+	p := Process{PID: pid, PPID: st.PPID, UID: st.UID, Comm: st.Comm}
+	p.Cmdline, _ = proc.ReadCmdline(pid)
 
 	name, ok := userNames[p.UID]
 	if !ok {
@@ -80,49 +72,4 @@ func readProcess(pid int, userNames map[int]string) (Process, error) {
 	}
 	p.User = name
 	return p, nil
-}
-
-// parseStatus reads status rather than stat: stat puts the command name, which
-// may hold spaces and parentheses, in the middle of a space-separated line.
-func parseStatus(s string) (Process, error) {
-	var p Process
-	var haveName, havePPid, haveUid bool
-	for line := range strings.Lines(s) {
-		key, val, ok := strings.Cut(line, ":")
-		if !ok {
-			continue
-		}
-		val = strings.TrimSpace(val)
-		var err error
-		switch key {
-		case "Name":
-			p.Comm, haveName = val, true
-		case "PPid":
-			p.PPID, err = strconv.Atoi(val)
-			havePPid = err == nil
-		case "Uid":
-			realUID, rest, _ := strings.Cut(val, "\t")
-			effectiveUID, _, _ := strings.Cut(rest, "\t")
-			if realUID == "" || effectiveUID == "" {
-				return Process{}, fmt.Errorf("status Uid line %q", val)
-			}
-			p.UID, err = strconv.Atoi(effectiveUID)
-			haveUid = err == nil
-		}
-		if err != nil {
-			return Process{}, fmt.Errorf("status %s: %w", key, err)
-		}
-	}
-	if !haveName || !havePPid || !haveUid {
-		return Process{}, fmt.Errorf("status is missing Name, PPid or Uid")
-	}
-	return p, nil
-}
-
-func parseCmdline(b []byte) []string {
-	b = bytes.TrimRight(b, "\x00")
-	if len(b) == 0 {
-		return nil
-	}
-	return strings.Split(string(b), "\x00")
 }

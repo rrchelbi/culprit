@@ -189,26 +189,3 @@ func TestParseFDInfo(t *testing.T) {
 		}
 	}
 }
-
-func TestParseStatus(t *testing.T) {
-	// A command name with spaces and a parenthesis, which breaks naive
-	// parsing of /proc/<pid>/stat.
-	in := "Name:\tmy (evil) cmd\nUmask:\t0022\nState:\tS (sleeping)\nPPid:\t17\nUid:\t1000\t0\t0\t0\n"
-	got, err := parseStatus(in)
-	want := Process{Comm: "my (evil) cmd", PPID: 17, UID: 0}
-	if err != nil || got.Comm != want.Comm || got.PPID != want.PPID || got.UID != want.UID {
-		t.Errorf("parseStatus = %+v, %v; want %+v", got, err, want)
-	}
-	if _, err := parseStatus("Name:\tx\n"); err == nil {
-		t.Error("incomplete status accepted")
-	}
-}
-
-func TestParseCmdline(t *testing.T) {
-	if got := parseCmdline([]byte("python3\x00-c\x00print(1)\x00")); !slices.Equal(got, []string{"python3", "-c", "print(1)"}) {
-		t.Errorf("got %q", got)
-	}
-	if got := parseCmdline(nil); got != nil {
-		t.Errorf("empty cmdline = %q", got)
-	}
-}

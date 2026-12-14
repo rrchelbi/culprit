@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/rrchelbi/whyfile/internal/origin"
 	"github.com/rrchelbi/whyfile/internal/output"
 	"github.com/rrchelbi/whyfile/internal/scan"
 	"github.com/spf13/cobra"
@@ -59,7 +60,8 @@ func rootCmd() *cobra.Command {
 		Use:   "whyfile <path>",
 		Short: "Find which processes are writing to a file",
 		Long: `whyfile lists the processes that hold a file open, with their user,
-parent and command line. Use -w to keep only those writing to it.`,
+command line and origin: a systemd service, a container, a cron job, an SSH
+login or a manual run. Use -w to keep only those writing to it.`,
 
 		Args: exactlyOneArg,
 
@@ -71,11 +73,15 @@ parent and command line. Use -w to keep only those writing to it.`,
 			if err != nil {
 				return err
 			}
+			report := output.Report{Target: res.Target, Entries: []output.Entry{}, Denied: res.Denied}
+			for _, m := range res.Matches {
+				report.Entries = append(report.Entries, output.Entry{Match: m, Origin: origin.Detect(m.Process.PID)})
+			}
 			out := cmd.OutOrStdout()
 			if asJSON {
-				err = output.JSON(out, res)
+				err = output.JSON(out, report)
 			} else {
-				err = output.Text(out, res)
+				err = output.Text(out, report)
 			}
 			if err != nil {
 				return err

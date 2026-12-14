@@ -1,4 +1,4 @@
-// Package output renders scan results as text or JSON.
+// Package output renders reports as text or JSON.
 package output
 
 import (
@@ -7,33 +7,45 @@ import (
 	"io"
 	"text/tabwriter"
 
+	"github.com/rrchelbi/whyfile/internal/origin"
 	"github.com/rrchelbi/whyfile/internal/scan"
 )
 
-func JSON(w io.Writer, r scan.Result) error {
+type Entry struct {
+	scan.Match
+	Origin origin.Origin `json:"origin"`
+}
+
+type Report struct {
+	Target  scan.Target `json:"target"`
+	Entries []Entry     `json:"matches"`
+	Denied  int         `json:"denied"`
+}
+
+func JSON(w io.Writer, r Report) error {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	return enc.Encode(r)
 }
 
-func Text(w io.Writer, r scan.Result) error {
+func Text(w io.Writer, r Report) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	t := r.Target
 	fmt.Fprintf(tw, "%s (device %d:%d, inode %d)\n", t.Path, major(t.Dev), minor(t.Dev), t.Ino)
-	if len(r.Matches) == 0 {
+	if len(r.Entries) == 0 {
 		fmt.Fprintln(tw, "No process has it open.")
 		return tw.Flush()
 	}
 	fmt.Fprintln(tw)
-	fmt.Fprintln(tw, "PID\tPPID\tUSER\tFD\tMODE\tCOMMAND")
-	for _, m := range r.Matches {
-		p := m.Process
-		for _, h := range m.Handles {
+	fmt.Fprintln(tw, "PID\tPPID\tUSER\tFD\tMODE\tORIGIN\tCOMMAND")
+	for _, e := range r.Entries {
+		p := e.Process
+		for _, h := range e.Handles {
 			mode := string(h.Mode)
 			if h.Append {
 				mode += " (append)"
 			}
-			fmt.Fprintf(tw, "%d\t%d\t%s\t%d\t%s\t%s\n", p.PID, p.PPID, p.User, h.FD, mode, p.Command())
+			fmt.Fprintf(tw, "%d\t%d\t%s\t%d\t%s\t%s\t%s\n", p.PID, p.PPID, p.User, h.FD, mode, e.Origin, p.Command())
 		}
 	}
 	return tw.Flush()

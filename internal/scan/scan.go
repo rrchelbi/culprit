@@ -13,9 +13,9 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-)
 
-var procRoot = "/proc"
+	"github.com/rrchelbi/whyfile/internal/proc"
+)
 
 type Target struct {
 	Path string `json:"path"`
@@ -93,18 +93,14 @@ func Scan(path string, opts Options) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	entries, err := os.ReadDir(procRoot)
+	pids, err := proc.PIDs()
 	if err != nil {
-		return Result{}, fmt.Errorf("read %s: %w", procRoot, err)
+		return Result{}, fmt.Errorf("list processes: %w", err)
 	}
 
 	res := Result{Target: t, Matches: []Match{}}
 	userNames := map[int]string{}
-	for _, e := range entries {
-		pid, err := strconv.Atoi(e.Name())
-		if err != nil || pid <= 0 {
-			continue
-		}
+	for _, pid := range pids {
 		handles, err := handlesOn(pid, t, opts)
 		switch {
 		case errors.Is(err, fs.ErrPermission):
@@ -126,7 +122,7 @@ func Scan(path string, opts Options) (Result, error) {
 }
 
 func handlesOn(pid int, t Target, opts Options) ([]Handle, error) {
-	dir := filepath.Join(procRoot, strconv.Itoa(pid), "fd")
+	dir := proc.Path(pid, "fd")
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
@@ -162,6 +158,6 @@ func handlesOn(pid int, t Target, opts Options) ([]Handle, error) {
 // Kernel threads and zombies always deny access to their descriptors, but
 // hold no files, so they are not worth a warning.
 func isKernelThreadOrZombie(pid int) bool {
-	b, err := os.ReadFile(filepath.Join(procRoot, strconv.Itoa(pid), "cmdline"))
-	return err == nil && len(b) == 0
+	cmdline, err := proc.ReadCmdline(pid)
+	return err == nil && len(cmdline) == 0
 }
