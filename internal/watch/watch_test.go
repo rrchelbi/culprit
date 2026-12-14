@@ -150,10 +150,12 @@ func TestWatchCatchesShortLivedWriter(t *testing.T) {
 				t.Fatal(err)
 			}
 
+			// Depending on the shell, sh writes itself or forks date to do it.
 			r := <-done
-			i := slices.IndexFunc(r.Writers, func(w Writer) bool { return w.Process.PID == writer.Process.Pid })
+			sh := writer.Process.Pid
+			i := slices.IndexFunc(r.Writers, func(w Writer) bool { return w.Process.PID == sh || w.Process.PPID == sh })
 			if i < 0 {
-				t.Fatalf("sh -c date (PID %d) not caught: %+v", writer.Process.Pid, r)
+				t.Fatalf("sh -c date (PID %d) or its child not caught: %+v", sh, r)
 			}
 			if w := r.Writers[i]; !slices.Equal(w.Files, []string{log}) || len(w.Origin.Chain) == 0 {
 				t.Errorf("writer = %+v", w)
