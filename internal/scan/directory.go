@@ -54,6 +54,9 @@ func Directory(dir string, opts Options) (DirectoryResult, error) {
 	if err != nil {
 		return DirectoryResult{}, err
 	}
+	if err := addMappings(found, targets, opts); err != nil {
+		return DirectoryResult{}, err
+	}
 
 	res := DirectoryResult{Held: []Result{}, Unreadable: unreadable, Denied: denied}
 	for k, t := range targets {

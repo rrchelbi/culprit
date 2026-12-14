@@ -102,18 +102,33 @@ func BuildDeleted(ctx context.Context, under string, opts Options) (Deleted, err
 		if len(r.Entries) == 0 {
 			continue
 		}
-		holder, fd := reclaimVia(r.Entries)
-		reclaim := advise.Reclaim(holder, fd)
-		r.Reclaim = &reclaim
 		r.Denied = 0
+		holder, fd, held := reclaimVia(r.Entries)
+		if mappers := mappersOf(r.Entries); len(mappers) > 0 {
+			r.Reclaim = new(advise.NoReclaim(mappers))
+		} else if held {
+			r.Reclaim = new(advise.Reclaim(holder, fd))
+		}
+		if held {
+			jobs = append(jobs, sampleJob{len(d.Files), proc.Path(holder.PID, "fd", strconv.Itoa(fd)), writers})
+		}
 		d.Files = append(d.Files, r)
 		d.DiskUsage += f.Target.DiskUsage
-		jobs = append(jobs, sampleJob{proc.Path(holder.PID, "fd", strconv.Itoa(fd)), writers})
 	}
 	if opts.Sample > 0 {
 		sampleAll(ctx, d.Files, jobs, opts.Sample)
 	}
 	return d, nil
+}
+
+func mappersOf(entries []Entry) []int {
+	var pids []int
+	for _, e := range entries {
+		if e.Mapped != nil {
+			pids = append(pids, e.Process.PID)
+		}
+	}
+	return pids
 }
 
 type Directory struct {
@@ -146,7 +161,7 @@ func BuildDirectory(ctx context.Context, dir string, opts Options) (Directory, e
 		}
 		r.Denied = 0
 		d.Files = append(d.Files, r)
-		jobs = append(jobs, sampleJob{f.Target.Path, writers})
+		jobs = append(jobs, sampleJob{len(d.Files) - 1, f.Target.Path, writers})
 	}
 	if opts.Sample == 0 {
 		return d, nil
@@ -175,6 +190,7 @@ func rate(r Report) float64 {
 }
 
 type sampleJob struct {
+	file    int
 	path    string
 	writers []growth.Descriptor
 }
@@ -184,10 +200,10 @@ type sampleJob struct {
 // still reported, without growth.
 func sampleAll(ctx context.Context, files []Report, jobs []sampleJob, period time.Duration) {
 	var wg sync.WaitGroup
-	for i, job := range jobs {
+	for _, job := range jobs {
 		wg.Go(func() {
 			if g, err := growth.Measure(ctx, job.path, period, sampleInterval, job.writers); err == nil {
-				files[i].Growth = &g
+				files[job.file].Growth = &g
 			}
 		})
 	}
@@ -204,14 +220,12 @@ func assemble(res scan.Result) (Report, []growth.Descriptor) {
 			continue
 		}
 		r.Entries = append(r.Entries, Entry{Match: m, Origin: o})
-		writes := false
 		for _, h := range m.Handles {
 			if h.Mode.Writes() {
 				descriptors = append(descriptors, growth.Descriptor{PID: m.Process.PID, FD: h.FD})
-				writes = true
 			}
 		}
-		if writes {
+		if m.Writes() {
 			writers = append(writers, advise.Writer{Process: m.Process, Origin: o})
 		}
 	}
@@ -220,15 +234,22 @@ func assemble(res scan.Result) (Report, []growth.Descriptor) {
 }
 
 // reclaimVia prefers a writer's descriptor, which is also the one to sample.
-func reclaimVia(entries []Entry) (scan.Process, int) {
+// With only writers shown, the file may be left with no descriptor at all
+// when its writers map it instead.
+func reclaimVia(entries []Entry) (holder scan.Process, fd int, ok bool) {
 	for _, e := range entries {
 		for _, h := range e.Handles {
 			if h.Mode.Writes() {
-				return e.Process, h.FD
+				return e.Process, h.FD, true
 			}
 		}
 	}
-	return entries[0].Process, entries[0].Handles[0].FD
+	for _, e := range entries {
+		if len(e.Handles) > 0 {
+			return e.Process, e.Handles[0].FD, true
+		}
+	}
+	return scan.Process{}, 0, false
 }
 
 func isUnder(path, dir string) bool {
