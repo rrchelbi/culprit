@@ -34,7 +34,22 @@ To stop it (culprit has not run any of these):
 
 ## Install
 
-Needs Go 1.27 or later.
+Download a binary from the
+[releases](https://github.com/rrchelbi/culprit/releases) (Linux amd64 and
+arm64; check it against `SHA256SUMS`):
+
+```
+curl -LO https://github.com/rrchelbi/culprit/releases/latest/download/culprit-linux-amd64
+install -m 755 culprit-linux-amd64 ~/.local/bin/culprit
+```
+
+Or with Go 1.27 or later:
+
+```
+go install github.com/rrchelbi/culprit/cmd/culprit@latest
+```
+
+To build from a checkout:
 
 ```
 go build -o bin/culprit ./cmd/culprit
@@ -57,7 +72,9 @@ culprit [flags] <file>
 ```
 
 Ctrl-C during sampling stops it early and still prints the report. The exit
-status is 0 on success, 1 on error and 2 on wrong usage.
+status is 0 if a process has the file open (with `-w`, open for writing), 1 if
+none has, and 2 on an error or wrong usage, so scripts can test for it like
+with grep.
 
 Run it as root to see every process. Without root, culprit cannot read the
 open files of other users' processes; it says how many it skipped.
@@ -130,8 +147,16 @@ task ci                 # lint, tests and build, as CI runs them
 CULPRIT_TEST_CRON=1 go test -tags integration -run Cron ./cmd/culprit   # edits your crontab
 ```
 
-CI (`.github/workflows/ci.yml`) runs `task lint`, `task test` and
+To release, add a section for the version to `CHANGELOG.md`
+(`task release:notes TAG=v0.1.0` previews it), then push a tag such as
+`v0.1.0`. `.github/workflows/release.yml` runs `task ci`, builds the binaries
+with `task dist` and publishes them as a GitHub release with that section as
+its notes. It refuses a tag that has no section. CI (`.github/workflows/ci.yml`) runs `task lint`, `task test` and
 the amd64 and arm64 builds, and the integration tests in a separate job.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
 
 ## Not yet
 

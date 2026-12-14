@@ -1,0 +1,61 @@
+# Changelog
+
+Each release's section here becomes its GitHub release notes.
+
+## [v0.1.0] - 2026-12-14
+
+First release. A file is filling up your disk: `culprit <file>` tells you who
+is writing to it, what started them, how fast it grows and how to stop them.
+
+### Who is writing
+
+- Finds every process holding the file open by matching device and inode, so
+  hard links, symlinks and bind mounts all count. Shows PID, parent, user,
+  file descriptor, access mode and command line.
+- `-w` keeps only descriptors open for writing.
+- Warns when processes of other users could not be read without root.
+
+### What started them
+
+- Labels each writer as a systemd service or user service, a container
+  (Docker, Podman or Kubernetes), a cron or `at` job, an SSH login, a manual
+  run (noting tmux or screen), or unknown.
+- Uses the cgroup, which survives reparenting, together with the parent chain.
+  Jobs whose parent has exited are still traced back to their SSH login.
+
+### How bad it is
+
+- Watches the file for 3 seconds (`--sample`) and reports the growth rate,
+  the space left on the filesystem and when it will be full at that rate.
+- Shows which writers actually wrote during sampling and which only hold the
+  file open.
+- Notices a file that grows while no process holds it open, a sign of a
+  writer that opens and closes it on each write.
+- Ctrl-C ends sampling early and still prints the report.
+
+### How to stop it
+
+- Suggests one command per thing to stop: `systemctl stop` (with the timer
+  that starts the service, and a warning about `Restart=`), `docker stop` or
+  `docker compose stop` (with a warning about restart policies), the crontab
+  line to remove and how to edit it, or `kill`. Adds `sudo` only when needed.
+- Only prints the commands. It never runs them.
+
+### Output
+
+- `--json` for scripts. Exit status 0 when a process has the file open, 1 when
+  none has, 2 on an error, like grep.
+- `--completion bash|zsh|fish` prints a shell completion script.
+
+### Install
+
+Linux on amd64 or arm64. Download `culprit-linux-amd64` or
+`culprit-linux-arm64` below and check it against `SHA256SUMS`, or run
+`go install github.com/rrchelbi/culprit/cmd/culprit@v0.1.0`.
+
+### Not yet
+
+- Deleted files that are still held open, memory-mapped files and directories
+  (`culprit /var/log` is refused for now).
+- Writers too short-lived to catch with a scan. A future `--watch` will use
+  fanotify.

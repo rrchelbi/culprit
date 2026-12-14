@@ -22,8 +22,27 @@ tasks:
     env:
       CGO_ENABLED: "0"
       GOOS: linux
+      GOARCH: '{{.GOARCH | default (env "GOARCH") | default ARCH}}'
     cmds:
       - go build -trimpath -ldflags '{{.LDFLAGS}}' -o {{.BIN}} ./cmd/culprit
+
+  dist:
+    desc: Build release binaries and checksums into dist/
+    cmds:
+      - rm -rf dist && mkdir dist
+      - for: [amd64, arm64]
+        task: build
+        vars:
+          BIN: dist/culprit-linux-{{.ITEM}}
+          GOARCH: "{{.ITEM}}"
+      - cd dist && sha256sum culprit-linux-* > SHA256SUMS
+
+  release:notes:
+    desc: Print the release notes for a tag from CHANGELOG.md, e.g. task release:notes TAG=v0.1.0
+    requires:
+      vars: [TAG]
+    cmds:
+      - scripts/release-notes.sh {{.TAG}}
 
   run:
     desc: Build and run culprit, e.g. task run -- -w /var/log/syslog
@@ -60,7 +79,7 @@ tasks:
       - go mod tidy -diff
       - go vet -tags integration ./...
       - golangci-lint run ./...
-      - shellcheck offenders/*.sh
+      - shellcheck offenders/*.sh scripts/*.sh
       - actionlint
 
   lint:fmt:
@@ -90,4 +109,4 @@ tasks:
   clean:
     desc: Remove build output
     cmds:
-      - rm -rf bin
+      - rm -rf bin dist

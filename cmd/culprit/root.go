@@ -15,11 +15,14 @@ import (
 
 type ExitCode int
 
+// Like grep's, the exit status tells scripts whether anything was found.
 const (
-	ExitOK ExitCode = iota
-	ExitFailure
-	ExitUsage
+	ExitFound    ExitCode = 0
+	ExitNotFound ExitCode = 1
+	ExitError    ExitCode = 2
 )
+
+var errNothingOpen = errors.New("no process has the file open")
 
 type UsageError struct{ err error }
 
@@ -33,15 +36,17 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) ExitCode 
 	cmd.SetErr(stderr)
 
 	err := cmd.ExecuteContext(ctx)
-	if err == nil {
-		return ExitOK
+	switch {
+	case err == nil:
+		return ExitFound
+	case errors.Is(err, errNothingOpen):
+		return ExitNotFound
 	}
 	fmt.Fprintf(stderr, "culprit: %v\n", err)
 	if _, ok := errors.AsType[UsageError](err); ok {
 		fmt.Fprintln(stderr, "Run 'culprit --help' for usage.")
-		return ExitUsage
 	}
-	return ExitFailure
+	return ExitError
 }
 
 var completionShells = []string{"bash", "zsh", "fish"}
@@ -71,7 +76,8 @@ It only prints these commands and never runs them.
 
 Run it as root to see every user's processes.
 
-Exit status: 0 on success, 1 on error, 2 on wrong usage.`,
+Exit status: 0 if a process has the file open (with -w, open for writing),
+1 if none has, 2 on an error or wrong usage.`,
 		Example: `  culprit /var/log/syslog
   culprit -w --sample 10s app.log
   culprit --json --sample 0 app.log | jq '.advice'
@@ -113,6 +119,9 @@ Exit status: 0 on success, 1 on error, 2 on wrong usage.`,
 				fmt.Fprintf(cmd.ErrOrStderr(),
 					"culprit: warning: could not read the open files of %d processes; run as root to see them all\n",
 					r.Denied)
+			}
+			if len(r.Entries) == 0 {
+				return errNothingOpen
 			}
 			return nil
 		},

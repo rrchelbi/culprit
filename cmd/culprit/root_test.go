@@ -22,7 +22,7 @@ func TestRunJSON(t *testing.T) {
 	defer f.Close()
 
 	var stdout, stderr bytes.Buffer
-	if ec := run(context.Background(), []string{"-w", "--json", "--sample", "100ms", path}, &stdout, &stderr); ec != ExitOK {
+	if ec := run(context.Background(), []string{"-w", "--json", "--sample", "100ms", path}, &stdout, &stderr); ec != ExitFound {
 		t.Fatalf("exit %d: %s", ec, stderr.String())
 	}
 	var res report.Report
@@ -50,7 +50,7 @@ func TestRunText(t *testing.T) {
 	defer f.Close()
 
 	var stdout, stderr bytes.Buffer
-	if ec := run(context.Background(), []string{"--sample", "0", path}, &stdout, &stderr); ec != ExitOK {
+	if ec := run(context.Background(), []string{"--sample", "0", path}, &stdout, &stderr); ec != ExitFound {
 		t.Fatalf("exit %d: %s", ec, stderr.String())
 	}
 	if !strings.Contains(stdout.String(), strconv.Itoa(os.Getpid())) {
@@ -61,26 +61,50 @@ func TestRunText(t *testing.T) {
 func TestRunUsage(t *testing.T) {
 	for _, args := range [][]string{{}, {"a", "b"}, {"--nope", "a"}, {"--completion", "bash", "a"}, {"--completion", "tcsh"}} {
 		var stdout, stderr bytes.Buffer
-		if ec := run(context.Background(), args, &stdout, &stderr); ec != ExitUsage {
-			t.Errorf("run(context.Background(), %q) = %d, want %d", args, ec, ExitUsage)
+		if ec := run(context.Background(), args, &stdout, &stderr); ec != ExitError {
+			t.Errorf("run(%q) = %d, want %d", args, ec, ExitError)
 		}
 	}
 }
 
 func TestRunMissingFile(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	if ec := run(context.Background(), []string{"/nonexistent/culprit"}, &stdout, &stderr); ec != ExitFailure {
-		t.Errorf("exit %d, want %d", ec, ExitFailure)
+	if ec := run(context.Background(), []string{"/nonexistent/culprit"}, &stdout, &stderr); ec != ExitError {
+		t.Errorf("exit %d, want %d", ec, ExitError)
 	}
+}
+
+func runExpecting(t *testing.T, want ExitCode, args ...string) string {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	if ec := run(context.Background(), args, &stdout, &stderr); ec != want {
+		t.Fatalf("run(%q) = %d, want %d: %s", args, ec, want, stderr.String())
+	}
+	return stdout.String()
 }
 
 func runOK(t *testing.T, args ...string) string {
 	t.Helper()
-	var stdout, stderr bytes.Buffer
-	if ec := run(context.Background(), args, &stdout, &stderr); ec != ExitOK {
-		t.Fatalf("run(%q) = %d: %s", args, ec, stderr.String())
+	return runExpecting(t, ExitFound, args...)
+}
+
+func TestRunNothingOpen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "x.log")
+	if err := os.WriteFile(path, nil, 0o644); err != nil {
+		t.Fatal(err)
 	}
-	return stdout.String()
+	if out := runExpecting(t, ExitNotFound, "--sample", "0", path); !strings.Contains(out, "No process has it open.") {
+		t.Errorf("output:\n%s", out)
+	}
+	runExpecting(t, ExitNotFound, "--json", "--sample", "0", path)
+
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	runOK(t, "--sample", "0", path)
+	runExpecting(t, ExitNotFound, "-w", "--sample", "0", path)
 }
 
 func TestRunVersion(t *testing.T) {
@@ -99,7 +123,7 @@ func TestRunFileNamedLikeACommand(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if out := runOK(t, "--sample", "0", name); !strings.Contains(out, filepath.Join(dir, name)) {
+		if out := runExpecting(t, ExitNotFound, "--sample", "0", name); !strings.Contains(out, filepath.Join(dir, name)) {
 			t.Errorf("culprit %s did not scan the file:\n%s", name, out)
 		}
 	}
@@ -115,7 +139,7 @@ func TestRunCompletion(t *testing.T) {
 
 func TestRunDirectory(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	if ec := run(context.Background(), []string{t.TempDir()}, &stdout, &stderr); ec != ExitFailure ||
+	if ec := run(context.Background(), []string{t.TempDir()}, &stdout, &stderr); ec != ExitError ||
 		!strings.Contains(stderr.String(), "directory mode is not supported yet") {
 		t.Errorf("exit %d, stderr %q", ec, stderr.String())
 	}

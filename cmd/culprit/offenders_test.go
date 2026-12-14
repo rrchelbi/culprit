@@ -77,7 +77,7 @@ func waitUntilWritten(t *testing.T, path string, within time.Duration) {
 func culprit(t *testing.T, args ...string) report.Report {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	if ec := run(context.Background(), append([]string{"--json", "--sample", "1s"}, args...), &stdout, &stderr); ec != ExitOK {
+	if ec := run(context.Background(), append([]string{"--json", "--sample", "1s"}, args...), &stdout, &stderr); ec != ExitFound && ec != ExitNotFound {
 		t.Fatalf("culprit %v: exit %d: %s", args, ec, stderr.String())
 	}
 	var r report.Report
