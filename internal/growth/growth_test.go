@@ -145,13 +145,16 @@ func TestBetween(t *testing.T) {
 		t.Errorf("Between = %+v, %v", r, err)
 	}
 
-	if err := os.Remove(path); err != nil {
+	// Rotate the way logrotate does: the old file keeps existing under
+	// another name, so the new one cannot reuse its inode number. A file
+	// deleted outright may have its number reused at once, as on ext4.
+	if err := os.Rename(path, path+".1"); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(path, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := Between(path, st.Ino, 5, since); err == nil {
-		t.Error("Between accepted a replaced file")
+		t.Error("Between accepted a rotated file")
 	}
 }

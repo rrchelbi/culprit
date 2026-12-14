@@ -151,7 +151,8 @@ func moved(before, after map[Descriptor]int64) []Descriptor {
 
 // Between measures a file that no process holds open, from its size when it
 // was first seen and its size now. Without a descriptor it can only be looked
-// up by name, so a file replaced meanwhile (another inode) is an error.
+// up by name, so a file rotated meanwhile (another inode under the same name)
+// is an error.
 func Between(path string, ino uint64, startSize int64, since time.Time) (Result, error) {
 	var st unix.Stat_t
 	if err := unix.Stat(path, &st); err != nil {
