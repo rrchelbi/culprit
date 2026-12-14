@@ -100,6 +100,13 @@ culprit only prints the commands to stop a writer. It never runs them.
 **Writing.** Whether each write descriptor actually wrote during sampling, or
 is just held open.
 
+**Memory mappings.** A process can write to a file through a shared memory
+mapping, as databases and journald do, with no descriptor at all. Such a
+process shows as a `mem` row with mode `rw (shared)`, and gets advice like any
+other writer. Its writes move no offset and often leave the size alone, so
+WRITING shows `?` for it. A read-only mapping shows as `r` and is left out by
+`-w`.
+
 **Directories.** `culprit /var/log` does the same for every file under the
 directory that a process holds open, and also lists files that grew while no
 process held them, fastest growing first. Files are matched by device and
@@ -110,8 +117,11 @@ more than 100,000 files is refused; pick a narrower one.
 it: a process still holds a file that was deleted, and its space only comes back
 once the file is closed. `culprit --deleted` lists every such file, largest
 first, with the same origin, growth and advice, plus a `truncate` command that
-frees the space at once without stopping anything. Give a directory, such as
-`culprit --deleted /var/log`, to keep only the files that were under it.
+frees the space at once without stopping anything. A file some process maps
+into memory gets a warning instead: truncating it would crash that process.
+Give a directory, such as `culprit --deleted /var/log`, to keep only the files
+that were under it. A deleted file that is only mapped, such as a library
+replaced by an upgrade, is left out.
 
 **Growth.** How fast the file grew while sampled, and when the filesystem will
 be full at that rate. A file that grows while no process holds it open has a
@@ -121,7 +131,8 @@ writer that opens and closes it on each write, such as `echo >> file`.
 
 - **Scan.** Walk `/proc/<pid>/fd` and compare each descriptor's device and
   inode with the file's, so hard links, symlinks and bind mounts all match.
-  The access mode comes from `/proc/<pid>/fdinfo`.
+  The access mode comes from `/proc/<pid>/fdinfo`. `/proc/<pid>/maps` adds
+  the processes that map the file into memory.
 - **Origin.** Combine the process's cgroup, which survives reparenting and
   names services and containers, with its parent chain, which shows cron, SSH,
   tmux or a shell. A job whose parent exited is still matched to its SSH login
@@ -145,6 +156,7 @@ to write to:
 | `container.sh` | from a Docker container with `--restart always` | a container |
 | `cron.sh install` | `steady.sh` every minute from your crontab | a cron job (`cron.sh remove` undoes it) |
 | `deleter.sh` | to a log it deleted | a deleted file still filling the disk (`culprit --deleted`) |
+| `mapper.py` | through a shared memory mapping, like a database | a `mem` row |
 
 ```
 offenders/service.sh /tmp/demo.log
@@ -188,5 +200,4 @@ MIT, see [LICENSE](LICENSE).
 
 ## Not yet
 
-- Memory-mapped files.
 - `--watch`, using fanotify to catch writers too short-lived for a scan.

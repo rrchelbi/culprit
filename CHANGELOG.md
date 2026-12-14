@@ -16,6 +16,10 @@ Each release's section here becomes its GitHub release notes.
 - `culprit <dir>` reports every file under a directory that a process holds
   open, with the same origin, growth and advice as for a single file, plus the
   files that grew while no process held them. Fastest growing first.
+- Processes that map the file into memory are found too, as a `mem` row. A
+  shared writable mapping counts as a writer, for `-w` and for the advice. A
+  deleted file that is mapped gets a warning instead of the `truncate`
+  command, which would crash its mappers.
 
 ## [v0.1.0] - 2026-12-14
 
