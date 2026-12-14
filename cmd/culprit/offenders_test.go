@@ -290,3 +290,35 @@ func TestMappedWriter(t *testing.T) {
 		t.Errorf("mapped = %+v, want 1 MiB shared and writable", mapped.Mapped)
 	}
 }
+
+// Needs root, for fanotify; CI runs it with sudo through task test:root.
+func TestWatchShortLivedWriter(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root")
+	}
+	log := logFile(t)
+	cmd := startBackground(t, "flicker.sh", log)
+
+	var stdout, stderr bytes.Buffer
+	ec := run(context.Background(), []string{"--watch", "--json", "--sample", "2s", log}, &stdout, &stderr)
+	if ec != ExitFound {
+		t.Fatalf("exit %d: %s", ec, stderr.String())
+	}
+	var w report.Watch
+	if err := json.Unmarshal(stdout.Bytes(), &w); err != nil {
+		t.Fatal(err)
+	}
+	// Each date runs in a fresh child of flicker.sh, so the writers differ
+	// but all share it as their parent.
+	if len(w.Writers) < 3 {
+		t.Fatalf("caught %d writers in 2s, want one per line: %+v", len(w.Writers), w.Writers)
+	}
+	for _, wr := range w.Writers {
+		if wr.Process.PPID != cmd.Process.Pid || !slices.Equal(wr.Files, []string{log}) {
+			t.Errorf("writer = %+v, want a child of flicker.sh (PID %d)", wr, cmd.Process.Pid)
+		}
+	}
+	if !slices.ContainsFunc(w.Writers, func(wr report.WatchedWriter) bool { return wr.Exited }) {
+		t.Error("no writer is reported as exited")
+	}
+}
