@@ -31,12 +31,16 @@ type Ancestor struct {
 }
 
 type Origin struct {
-	Kind        Kind       `json:"kind"`
-	Unit        string     `json:"unit,omitempty"`
-	ContainerID string     `json:"container_id,omitempty"`
-	Runtime     string     `json:"runtime,omitempty"`
-	Multiplexer string     `json:"multiplexer,omitempty"`
-	Chain       []Ancestor `json:"chain"`
+	Kind        Kind   `json:"kind"`
+	Unit        string `json:"unit,omitempty"`
+	ContainerID string `json:"container_id,omitempty"`
+	Runtime     string `json:"runtime,omitempty"`
+	Multiplexer string `json:"multiplexer,omitempty"`
+	Scheduler   string `json:"scheduler,omitempty"`
+	// JobPID is the process the scheduler started, usually sh -c with the
+	// crontab command as its argument.
+	JobPID int        `json:"job_pid,omitempty"`
+	Chain  []Ancestor `json:"chain"`
 }
 
 func (o Origin) String() string {
@@ -73,7 +77,8 @@ func Detect(pid int) Origin {
 	}
 	cgroupFile, _ := os.ReadFile(proc.Path(pid, "cgroup"))
 	cg := parseCgroup(string(cgroupFile))
-	return classify(st.Comm, cg, ancestors(st.PPID), loginService(cg.unit))
+	self := Ancestor{PID: pid, Comm: st.Comm}
+	return classify(self, cg, ancestors(st.PPID), loginService(cg.unit))
 }
 
 func ancestors(pid int) []Ancestor {
@@ -118,7 +123,8 @@ func loginService(unit string) string {
 // The order matters. Cron jobs and SSH logins often run inside cron.service
 // or ssh.service when pam_systemd is not used, so the parent chain must be
 // checked before the unit is taken to be a service.
-func classify(comm string, cg cgroup, chain []Ancestor, loginService string) Origin {
+func classify(self Ancestor, cg cgroup, chain []Ancestor, loginService string) Origin {
+	comm := self.Comm
 	o := Origin{Kind: KindUnknown, Unit: cg.unit, Chain: chain}
 	multiplexer := multiplexerIn(chain)
 	switch {
@@ -128,6 +134,10 @@ func classify(comm string, cg cgroup, chain []Ancestor, loginService string) Ori
 		o.Kind = KindContainer
 	case !isCron(comm) && (hasAncestor(chain, isCron) || isCron(loginService)):
 		o.Kind = KindCron
+		o.Scheduler, o.JobPID = cronJob(self, chain)
+		if o.Scheduler == "" {
+			o.Scheduler = loginService
+		}
 	case !isSSHD(comm) && (hasAncestor(chain, isSSHD) || isSSHD(loginService)) &&
 		multiplexer == "":
 		o.Kind = KindSSH
@@ -154,6 +164,19 @@ func hasAncestor(chain []Ancestor, match func(comm string) bool) bool {
 // shows up as containerd-shim.
 func isContainerShim(comm string) bool {
 	return strings.HasPrefix(comm, "containerd-shim") || comm == "conmon"
+}
+
+// cronJob finds the scheduler and the process it forked for the job. The
+// nearest cron ancestor is the per-job copy of the daemon.
+func cronJob(self Ancestor, chain []Ancestor) (scheduler string, jobPID int) {
+	i := slices.IndexFunc(chain, func(a Ancestor) bool { return isCron(a.Comm) })
+	switch {
+	case i < 0:
+		return "", 0
+	case i == 0:
+		return chain[0].Comm, self.PID
+	}
+	return chain[i].Comm, chain[i-1].PID
 }
 
 func isCron(comm string) bool {

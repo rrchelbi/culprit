@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
 
+	"github.com/rrchelbi/whyfile/internal/advise"
 	"github.com/rrchelbi/whyfile/internal/growth"
 	"github.com/rrchelbi/whyfile/internal/origin"
 	"github.com/rrchelbi/whyfile/internal/scan"
@@ -20,10 +22,11 @@ type Entry struct {
 }
 
 type Report struct {
-	Target  scan.Target    `json:"target"`
-	Entries []Entry        `json:"matches"`
-	Denied  int            `json:"denied"`
-	Growth  *growth.Result `json:"growth,omitempty"`
+	Target  scan.Target     `json:"target"`
+	Entries []Entry         `json:"matches"`
+	Denied  int             `json:"denied"`
+	Growth  *growth.Result  `json:"growth,omitempty"`
+	Advice  []advise.Advice `json:"advice"`
 }
 
 func JSON(w io.Writer, r Report) error {
@@ -47,6 +50,9 @@ func Text(w io.Writer, r Report) error {
 		if len(r.Entries) == 0 && g.BytesPerSecond > 0 {
 			fmt.Fprintln(tw, "It grew while no process held it open, so its writer opens and closes it on each write.")
 		}
+	}
+	if len(r.Advice) > 0 {
+		writeAdvice(tw, r.Advice)
 	}
 	return tw.Flush()
 }
@@ -105,6 +111,28 @@ func writeGrowth(w io.Writer, g growth.Result) {
 		fmt.Fprintf(w, ", full in %s at this rate", approx(*g.SecondsToFull))
 	}
 	fmt.Fprintln(w)
+}
+
+func writeAdvice(w io.Writer, advice []advise.Advice) {
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "To stop it (whyfile has not run any of these):")
+	for _, a := range advice {
+		pids := make([]string, len(a.PIDs))
+		for i, pid := range a.PIDs {
+			pids[i] = strconv.Itoa(pid)
+		}
+		label := "PID"
+		if len(pids) > 1 {
+			label = "PIDs"
+		}
+		fmt.Fprintf(w, "\n  %s, %s %s\n", a.Origin, label, strings.Join(pids, " "))
+		for _, c := range a.Commands {
+			fmt.Fprintf(w, "    $ %s\n", c)
+		}
+		for _, n := range a.Notes {
+			fmt.Fprintf(w, "    %s\n", controlEscaper.Replace(n))
+		}
+	}
 }
 
 func humanBytes(n float64) string {

@@ -55,47 +55,65 @@ func chainOf(comms ...string) []Ancestor {
 	return chain
 }
 
+func self(comm string) Ancestor { return Ancestor{PID: 500, Comm: comm} }
+
 func TestClassify(t *testing.T) {
 	session := cgroup{unit: "session-21.scope"}
 	tests := []struct {
 		name         string
-		comm         string
+		self         Ancestor
 		cg           cgroup
 		chain        []Ancestor
 		loginService string
 		want         string
 	}{
-		{"system service", "nginx", cgroup{unit: "nginx.service"},
+		{"system service", self("nginx"), cgroup{unit: "nginx.service"},
 			chainOf("systemd"), "", "service nginx.service"},
-		{"service started through sh -c", "python3", cgroup{unit: "app.service"},
+		{"service started through sh -c", self("python3"), cgroup{unit: "app.service"},
 			chainOf("sh", "systemd"), "", "service app.service"},
-		{"user service", "sleep", cgroup{unit: "whyfile-probe.service", underUserManager: true},
+		{"user service", self("sleep"), cgroup{unit: "whyfile-probe.service", underUserManager: true},
 			chainOf("systemd", "systemd"), "", "user service whyfile-probe.service"},
-		{"docker container", "sleep", cgroup{unit: "docker-x.scope", containerID: dockerID, runtime: "docker"},
+		{"docker container", self("sleep"), cgroup{unit: "docker-x.scope", containerID: dockerID, runtime: "docker"},
 			chainOf("containerd-shim", "systemd"), "", "docker 776604c0442e"},
-		{"container seen only through its shim", "sleep", cgroup{},
+		{"container seen only through its shim", self("sleep"), cgroup{},
 			chainOf("containerd-shim", "systemd"), "", "container"},
-		{"cron job inside cron.service", "logger", cgroup{unit: "cron.service"},
+		{"cron job inside cron.service", self("logger"), cgroup{unit: "cron.service"},
 			chainOf("sh", "cron", "cron", "systemd"), "", "cron"},
-		{"cron daemon itself", "cron", cgroup{unit: "cron.service"},
+		{"cron daemon itself", self("cron"), cgroup{unit: "cron.service"},
 			chainOf("systemd"), "", "service cron.service"},
-		{"ssh login", "python3", session,
+		{"ssh login", self("python3"), session,
 			chainOf("zsh", "sshd-session", "sshd-session", "sshd", "systemd"), "sshd", "ssh"},
-		{"ssh job reparented to init", "python3", session,
+		{"ssh job reparented to init", self("python3"), session,
 			chainOf("systemd"), "sshd", "ssh"},
-		{"tmux inside an ssh login", "python3", session,
+		{"tmux inside an ssh login", self("python3"), session,
 			chainOf("bash", "tmux: server", "systemd"), "sshd", "manual (tmux)"},
-		{"local terminal", "python3", session,
+		{"local terminal", self("python3"), session,
 			chainOf("bash", "login", "systemd"), "login", "manual"},
-		{"desktop app", "code", cgroup{unit: "app-gnome-code-42.scope", underUserManager: true},
+		{"desktop app", self("code"), cgroup{unit: "app-gnome-code-42.scope", underUserManager: true},
 			chainOf("systemd", "systemd"), "", "manual"},
-		{"nothing to go on", "mystery", cgroup{},
+		{"nothing to go on", self("mystery"), cgroup{},
 			chainOf("systemd"), "", "unknown"},
 	}
 	for _, tt := range tests {
-		if got := classify(tt.comm, tt.cg, tt.chain, tt.loginService).String(); got != tt.want {
+		if got := classify(tt.self, tt.cg, tt.chain, tt.loginService).String(); got != tt.want {
 			t.Errorf("%s: got %q, want %q", tt.name, got, tt.want)
 		}
+	}
+}
+
+func TestClassifyCronJob(t *testing.T) {
+	chain := []Ancestor{{100, "sh"}, {99, "cron"}, {98, "cron"}, {1, "systemd"}}
+	o := classify(self("logger"), cgroup{unit: "cron.service"}, chain, "")
+	if o.Scheduler != "cron" || o.JobPID != 100 {
+		t.Errorf("job below sh: %+v", o)
+	}
+	o = classify(self("sh"), cgroup{unit: "cron.service"}, chain[1:], "")
+	if o.Scheduler != "cron" || o.JobPID != 500 {
+		t.Errorf("job is the writer: %+v", o)
+	}
+	o = classify(self("sleep"), cgroup{unit: "session-3.scope"}, chainOf("systemd"), "crond")
+	if o.Kind != KindCron || o.Scheduler != "crond" || o.JobPID != 0 {
+		t.Errorf("reparented job: %+v", o)
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/rrchelbi/whyfile/internal/advise"
 	"github.com/rrchelbi/whyfile/internal/growth"
 	"github.com/rrchelbi/whyfile/internal/origin"
 	"github.com/rrchelbi/whyfile/internal/output"
@@ -69,7 +70,11 @@ command line and origin: a systemd service, a container, a cron job, an SSH
 login or a manual run. Use -w to keep only those writing to it.
 
 It then watches the file for a few seconds (--sample) to measure how fast it
-grows, which writers are active, and when the disk will be full at that rate.`,
+grows, which writers are active, and when the disk will be full at that rate.
+
+Finally it suggests how to stop each writer: systemctl for a service,
+docker for a container, the crontab line for a cron job, kill otherwise.
+It only prints these commands and never runs them.`,
 
 		Args: exactlyOneArg,
 
@@ -82,17 +87,25 @@ grows, which writers are active, and when the disk will be full at that rate.`,
 				return err
 			}
 			report := output.Report{Target: res.Target, Entries: []output.Entry{}, Denied: res.Denied}
-			var writers []growth.Descriptor
+			var descriptors []growth.Descriptor
+			var writers []advise.Writer
 			for _, m := range res.Matches {
-				report.Entries = append(report.Entries, output.Entry{Match: m, Origin: origin.Detect(m.Process.PID)})
+				o := origin.Detect(m.Process.PID)
+				report.Entries = append(report.Entries, output.Entry{Match: m, Origin: o})
+				isWriter := false
 				for _, h := range m.Handles {
 					if h.Mode.Writes() {
-						writers = append(writers, growth.Descriptor{PID: m.Process.PID, FD: h.FD})
+						descriptors = append(descriptors, growth.Descriptor{PID: m.Process.PID, FD: h.FD})
+						isWriter = true
 					}
 				}
+				if isWriter {
+					writers = append(writers, advise.Writer{Process: m.Process, Origin: o})
+				}
 			}
+			report.Advice = advise.For(writers)
 			if sample > 0 {
-				g, err := growth.Measure(res.Target.Path, sample, sampleInterval, writers)
+				g, err := growth.Measure(res.Target.Path, sample, sampleInterval, descriptors)
 				if err != nil {
 					return err
 				}

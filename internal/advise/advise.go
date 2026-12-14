@@ -1,0 +1,231 @@
+// Package advise suggests how to stop the processes writing to a file. It only
+// builds commands for the user to run; it never runs them.
+package advise
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/rrchelbi/whyfile/internal/origin"
+	"github.com/rrchelbi/whyfile/internal/proc"
+	"github.com/rrchelbi/whyfile/internal/scan"
+)
+
+type Writer struct {
+	Process scan.Process
+	Origin  origin.Origin
+}
+
+type Advice struct {
+	Origin   string   `json:"origin"`
+	PIDs     []int    `json:"pids"`
+	Commands []string `json:"commands"`
+	Notes    []string `json:"notes,omitempty"`
+}
+
+// env is everything advise reads from the system, so tests can replace it.
+// The commands it runs only read state: systemctl show, docker inspect and
+// crontab -l.
+type env struct {
+	euid     int
+	run      func(name string, args ...string) (string, error)
+	readFile func(path string) ([]byte, error)
+	glob     func(pattern string) ([]string, error)
+	cmdline  func(pid int) ([]string, error)
+}
+
+const lookupTimeout = 2 * time.Second
+
+func systemEnv() env {
+	return env{
+		euid:     os.Geteuid(),
+		run:      runWithTimeout,
+		readFile: os.ReadFile,
+		glob:     filepath.Glob,
+		cmdline:  proc.ReadCmdline,
+	}
+}
+
+func runWithTimeout(name string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), lookupTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, name, args...).Output()
+	return string(out), err
+}
+
+// For groups writers by what has to be stopped, so a service with ten
+// processes gets one systemctl command rather than ten kills.
+func For(writers []Writer) []Advice {
+	return systemEnv().adviseAll(writers)
+}
+
+func (e env) adviseAll(writers []Writer) []Advice {
+	var order []string
+	groups := map[string][]Writer{}
+	for _, w := range writers {
+		k := groupKey(w)
+		if _, seen := groups[k]; !seen {
+			order = append(order, k)
+		}
+		groups[k] = append(groups[k], w)
+	}
+
+	advice := []Advice{}
+	for _, k := range order {
+		ws := groups[k]
+		o := ws[0].Origin
+		a := Advice{Origin: o.String(), PIDs: pidsOf(ws)}
+		switch o.Kind {
+		case origin.KindService, origin.KindUserService:
+			e.adviseService(&a, o, ws[0].Process)
+		case origin.KindContainer:
+			e.adviseContainer(&a, o, ws)
+		case origin.KindCron:
+			e.adviseCron(&a, o, ws)
+		default:
+			a.Commands = []string{e.kill(ws)}
+		}
+		advice = append(advice, a)
+	}
+	return advice
+}
+
+func groupKey(w Writer) string {
+	o := w.Origin
+	switch {
+	case o.Kind == origin.KindService || o.Kind == origin.KindUserService:
+		return fmt.Sprintf("%s:%d:%s", o.Kind, w.Process.UID, o.Unit)
+	case o.Kind == origin.KindContainer && o.ContainerID != "":
+		return "container:" + o.ContainerID
+	case o.Kind == origin.KindCron && o.JobPID != 0:
+		return "cron:" + strconv.Itoa(o.JobPID)
+	}
+	return string(o.Kind)
+}
+
+func pidsOf(writers []Writer) []int {
+	pids := make([]int, len(writers))
+	for i, w := range writers {
+		pids[i] = w.Process.PID
+	}
+	return pids
+}
+
+func (e env) kill(writers []Writer) string {
+	pids := make([]string, len(writers))
+	for i, w := range writers {
+		pids[i] = strconv.Itoa(w.Process.PID)
+	}
+	return e.sudoUnlessOwner(writers) + "kill " + strings.Join(pids, " ")
+}
+
+func (e env) sudoUnlessOwner(writers []Writer) string {
+	for _, w := range writers {
+		if w.Process.UID != e.euid {
+			return e.sudo()
+		}
+	}
+	return ""
+}
+
+func (e env) sudo() string {
+	if e.euid == 0 {
+		return ""
+	}
+	return "sudo "
+}
+
+func (e env) adviseService(a *Advice, o origin.Origin, p scan.Process) {
+	var scope []string
+	prefix := e.sudo()
+	if o.Kind == origin.KindUserService {
+		scope, prefix = []string{"--user"}, ""
+		if p.UID != e.euid {
+			scope, prefix = []string{"--user", "-M", p.User + "@"}, e.sudo()
+		}
+	}
+
+	props := e.unitProperties(scope, o.Unit)
+	units := []string{o.Unit}
+	if timers := strings.Fields(props["TriggeredBy"]); len(timers) > 0 {
+		units = append(timers, o.Unit)
+		a.Notes = append(a.Notes, fmt.Sprintf("Started by %s: stop the timer too, or it will run again.", strings.Join(timers, ", ")))
+	}
+	systemctl := strings.Join(slices.Concat([]string{"systemctl"}, scope), " ")
+	a.Commands = []string{prefix + systemctl + " stop " + strings.Join(units, " ")}
+	if r := props["Restart"]; r != "" && r != "no" {
+		a.Notes = append(a.Notes, fmt.Sprintf("Restart=%s: killing its processes would only restart them.", r))
+	}
+}
+
+func (e env) unitProperties(scope []string, unit string) map[string]string {
+	args := slices.Concat(scope, []string{"show", "--property=Restart,TriggeredBy", "--", unit})
+	out, err := e.run("systemctl", args...)
+	props := map[string]string{}
+	if err != nil {
+		return props
+	}
+	for line := range strings.Lines(out) {
+		if k, v, ok := strings.Cut(strings.TrimSpace(line), "="); ok {
+			props[k] = v
+		}
+	}
+	return props
+}
+
+func (e env) adviseContainer(a *Advice, o origin.Origin, writers []Writer) {
+	if o.ContainerID == "" {
+		a.Commands = []string{e.kill(writers)}
+		a.Notes = []string{"It runs in a container whose ID could not be found; docker ps or podman ps lists them."}
+		return
+	}
+	short := o.ContainerID[:12]
+	switch o.Runtime {
+	case "docker":
+		e.adviseDocker(a, o.ContainerID)
+	case "podman":
+		a.Commands = []string{e.sudoUnlessOwner(writers) + "podman stop " + short}
+	case "kubernetes":
+		a.Commands = []string{e.sudo() + "crictl stop " + short}
+		a.Notes = []string{"Kubernetes recreates stopped containers: scale down or fix the workload that owns its pod (crictl inspect " + short + ")."}
+	default:
+		a.Commands = []string{e.kill(writers)}
+	}
+}
+
+const dockerInspectFormat = `{{.Name}}	{{.HostConfig.RestartPolicy.Name}}	` +
+	`{{index .Config.Labels "com.docker.compose.project"}}	{{index .Config.Labels "com.docker.compose.service"}}`
+
+func (e env) adviseDocker(a *Advice, id string) {
+	name := id[:12]
+	out, err := e.run("docker", "inspect", "--format", dockerInspectFormat, id)
+	if err != nil {
+		a.Commands = []string{"docker stop " + name}
+		return
+	}
+	fields := strings.Split(strings.TrimRight(out, "\n"), "\t")
+	for len(fields) < 4 {
+		fields = append(fields, "")
+	}
+	if n := strings.TrimPrefix(fields[0], "/"); n != "" {
+		name = n
+	}
+	restart, project, service := fields[1], fields[2], fields[3]
+
+	if project != "" && service != "" {
+		a.Commands = []string{fmt.Sprintf("docker compose -p %s stop %s", project, service)}
+		a.Notes = append(a.Notes, fmt.Sprintf("Container %s belongs to Compose project %s: docker compose up would start it again.", name, project))
+	} else {
+		a.Commands = []string{"docker stop " + name}
+	}
+	if restart == "always" {
+		a.Notes = append(a.Notes, "Restart policy always: it comes back when Docker restarts; docker update --restart=no "+name+" prevents that.")
+	}
+}
