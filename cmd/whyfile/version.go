@@ -7,7 +7,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-
 func versionCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "version",
@@ -19,4 +18,3 @@ func versionCmd() *cobra.Command {
 		},
 	}
 }
-

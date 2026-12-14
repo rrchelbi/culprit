@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/rrchelbi/whyfile/internal/output"
+	"github.com/rrchelbi/whyfile/internal/scan"
 	"github.com/spf13/cobra"
 )
 
@@ -49,20 +51,46 @@ func run(args []string, stdout, stderr io.Writer) ExitCode {
 }
 
 func rootCmd() *cobra.Command {
+	var (
+		opts   scan.Options
+		asJSON bool
+	)
 	cmd := &cobra.Command{
-		Use:   "whyfile",
-		Short: "whyfile",
-		Long:  "why not whyfile",
+		Use:   "whyfile <path>",
+		Short: "Find which processes are writing to a file",
+		Long: `whyfile lists the processes that hold a file open, with their user,
+parent and command line. Use -w to keep only those writing to it.`,
 
-		Args: noArgs,
+		Args: exactlyOneArg,
 
 		SilenceUsage:  true,
 		SilenceErrors: true,
 
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			return cmd.Help()
+		RunE: func(cmd *cobra.Command, args []string) error {
+			res, err := scan.Scan(args[0], opts)
+			if err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			if asJSON {
+				err = output.JSON(out, res)
+			} else {
+				err = output.Text(out, res)
+			}
+			if err != nil {
+				return err
+			}
+			if res.Denied > 0 {
+				fmt.Fprintf(cmd.ErrOrStderr(),
+					"whyfile: warning: could not read the open files of %d processes; run as root to see them all\n",
+					res.Denied)
+			}
+			return nil
 		},
 	}
+
+	cmd.Flags().BoolVarP(&opts.WritersOnly, "writers", "w", false, "only show descriptors open for writing")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print the result as JSON")
 
 	cmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
 		return UsageError{err}
@@ -73,6 +101,13 @@ func rootCmd() *cobra.Command {
 	)
 
 	return cmd
+}
+
+func exactlyOneArg(cmd *cobra.Command, args []string) error {
+	if err := cobra.ExactArgs(1)(cmd, args); err != nil {
+		return UsageError{err}
+	}
+	return nil
 }
 
 func noArgs(cmd *cobra.Command, args []string) error {
