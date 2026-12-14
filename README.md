@@ -47,12 +47,17 @@ in `mise.toml`; `mise install` gets them.
 ## Usage
 
 ```
-culprit [flags] <path>
+culprit [flags] <file>
 
-  -w, --writers         only show descriptors open for writing
-      --json            print the result as JSON
-      --sample duration how long to watch the file grow; 0 to skip (default 3s)
+  -w, --writers             only show descriptors open for writing
+      --json                print the result as JSON
+      --sample duration     how long to watch the file grow; 0 to skip (default 3s)
+      --completion shell    print a completion script for bash, zsh or fish
+  -V, --version             print the version
 ```
+
+Ctrl-C during sampling stops it early and still prints the report. The exit
+status is 0 on success, 1 on error and 2 on wrong usage.
 
 Run it as root to see every process. Without root, culprit cannot read the
 open files of other users' processes; it says how many it skipped.

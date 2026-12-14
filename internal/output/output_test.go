@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rrchelbi/culprit/internal/report"
 	"github.com/rrchelbi/culprit/internal/scan"
 )
 
@@ -42,7 +43,7 @@ func TestApprox(t *testing.T) {
 
 func TestTextEscapesCommandLine(t *testing.T) {
 	var buf strings.Builder
-	r := Report{Entries: []Entry{{Match: scan.Match{
+	r := report.Report{Entries: []report.Entry{{Match: scan.Match{
 		Process: scan.Process{PID: 7, Cmdline: []string{"python3", "-c", "a\n\tb"}},
 		Handles: []scan.Handle{{FD: 3, Mode: scan.ModeWrite}},
 	}}}}

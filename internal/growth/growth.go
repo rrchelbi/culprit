@@ -4,6 +4,7 @@ package growth
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"os"
 	"slices"
@@ -28,6 +29,9 @@ type Result struct {
 	Truncated      bool     `json:"truncated"`
 	AvailableBytes uint64   `json:"available_bytes"`
 	SecondsToFull  *float64 `json:"seconds_to_full,omitempty"`
+	// Interrupted means sampling was cut short, so the rate rests on fewer
+	// samples than asked for.
+	Interrupted bool `json:"interrupted,omitempty"`
 	// ActiveWriters are the descriptors whose offset moved, which tells
 	// apart the processes actually writing from those holding the file open.
 	ActiveWriters []Descriptor `json:"active_writers"`
@@ -49,8 +53,8 @@ type sample struct {
 
 // Measure samples the file through an O_PATH descriptor, which needs no read
 // permission and keeps following the same inode if the file is renamed or
-// deleted meanwhile.
-func Measure(path string, duration, interval time.Duration, writers []Descriptor) (Result, error) {
+// deleted meanwhile. Cancelling ctx ends sampling early with what was measured.
+func Measure(ctx context.Context, path string, duration, interval time.Duration, writers []Descriptor) (Result, error) {
 	fd, err := unix.Open(path, unix.O_PATH|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return Result{}, &os.PathError{Op: "open", Path: path, Err: err}
@@ -59,6 +63,7 @@ func Measure(path string, duration, interval time.Duration, writers []Descriptor
 
 	startPos := offsets(writers)
 	var samples []sample
+	interrupted := false
 	deadline := time.Now().Add(duration)
 	for {
 		size, err := sizeOf(fd)
@@ -67,10 +72,14 @@ func Measure(path string, duration, interval time.Duration, writers []Descriptor
 		}
 		now := time.Now()
 		samples = append(samples, sample{now, size})
-		if !now.Before(deadline) {
+		if interrupted || !now.Before(deadline) {
 			break
 		}
-		time.Sleep(min(interval, deadline.Sub(now)))
+		select {
+		case <-ctx.Done():
+			interrupted = true
+		case <-time.After(min(interval, deadline.Sub(now))):
+		}
 	}
 
 	var fs unix.Statfs_t
@@ -83,6 +92,7 @@ func Measure(path string, duration, interval time.Duration, writers []Descriptor
 	}
 
 	r := summarize(samples, fs.Bavail*blockSize)
+	r.Interrupted = interrupted
 	r.ActiveWriters = moved(startPos, offsets(writers))
 	return r, nil
 }

@@ -12,30 +12,17 @@ import (
 
 	"github.com/rrchelbi/culprit/internal/advise"
 	"github.com/rrchelbi/culprit/internal/growth"
-	"github.com/rrchelbi/culprit/internal/origin"
+	"github.com/rrchelbi/culprit/internal/report"
 	"github.com/rrchelbi/culprit/internal/scan"
 )
 
-type Entry struct {
-	scan.Match
-	Origin origin.Origin `json:"origin"`
-}
-
-type Report struct {
-	Target  scan.Target     `json:"target"`
-	Entries []Entry         `json:"matches"`
-	Denied  int             `json:"denied"`
-	Growth  *growth.Result  `json:"growth,omitempty"`
-	Advice  []advise.Advice `json:"advice"`
-}
-
-func JSON(w io.Writer, r Report) error {
+func JSON(w io.Writer, r report.Report) error {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	return enc.Encode(r)
 }
 
-func Text(w io.Writer, r Report) error {
+func Text(w io.Writer, r report.Report) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	t := r.Target
 	fmt.Fprintf(tw, "%s (device %d:%d, inode %d)\n", t.Path, major(t.Dev), minor(t.Dev), t.Ino)
@@ -57,7 +44,7 @@ func Text(w io.Writer, r Report) error {
 	return tw.Flush()
 }
 
-func writeTable(w io.Writer, r Report) {
+func writeTable(w io.Writer, r report.Report) {
 	fmt.Fprintln(w)
 	if r.Growth != nil {
 		fmt.Fprintln(w, "PID\tPPID\tUSER\tFD\tMODE\tWRITING\tORIGIN\tCOMMAND")
@@ -95,6 +82,9 @@ func writing(g growth.Result, pid int, h scan.Handle) string {
 
 func writeGrowth(w io.Writer, g growth.Result) {
 	over := fmt.Sprintf("over %.1fs", g.Seconds)
+	if g.Interrupted {
+		over += " (interrupted)"
+	}
 	if g.BytesPerSecond > 0 {
 		fmt.Fprintf(w, "Growth:\t+%s/s %s (%s → %s)", humanBytes(g.BytesPerSecond), over,
 			humanBytes(float64(g.StartSize)), humanBytes(float64(g.EndSize)))

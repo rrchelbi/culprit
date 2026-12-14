@@ -8,6 +8,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -20,7 +21,7 @@ import (
 
 	"github.com/rrchelbi/culprit/internal/advise"
 	"github.com/rrchelbi/culprit/internal/origin"
-	"github.com/rrchelbi/culprit/internal/output"
+	"github.com/rrchelbi/culprit/internal/report"
 )
 
 func offender(name string) string {
@@ -73,20 +74,20 @@ func waitUntilWritten(t *testing.T, path string, within time.Duration) {
 	t.Fatalf("nothing was written to %s within %s", path, within)
 }
 
-func culprit(t *testing.T, args ...string) output.Report {
+func culprit(t *testing.T, args ...string) report.Report {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	if ec := run(append([]string{"--json", "--sample", "1s"}, args...), &stdout, &stderr); ec != ExitOK {
+	if ec := run(context.Background(), append([]string{"--json", "--sample", "1s"}, args...), &stdout, &stderr); ec != ExitOK {
 		t.Fatalf("culprit %v: exit %d: %s", args, ec, stderr.String())
 	}
-	var r output.Report
+	var r report.Report
 	if err := json.Unmarshal(stdout.Bytes(), &r); err != nil {
 		t.Fatalf("culprit output is not JSON: %v", err)
 	}
 	return r
 }
 
-func entryFor(t *testing.T, r output.Report, kind origin.Kind) output.Entry {
+func entryFor(t *testing.T, r report.Report, kind origin.Kind) report.Entry {
 	t.Helper()
 	for _, e := range r.Entries {
 		if e.Origin.Kind == kind {
@@ -94,10 +95,10 @@ func entryFor(t *testing.T, r output.Report, kind origin.Kind) output.Entry {
 		}
 	}
 	t.Fatalf("no writer of kind %s in %+v", kind, r.Entries)
-	return output.Entry{}
+	return report.Entry{}
 }
 
-func adviceWith(t *testing.T, r output.Report, command string, note string) {
+func adviceWith(t *testing.T, r report.Report, command string, note string) {
 	t.Helper()
 	i := slices.IndexFunc(r.Advice, func(a advise.Advice) bool {
 		return slices.ContainsFunc(a.Commands, func(c string) bool { return strings.Contains(c, command) })
@@ -119,7 +120,7 @@ func TestSteadyWriter(t *testing.T) {
 	waitUntilWritten(t, log, 5*time.Second)
 
 	r := culprit(t, "-w", log)
-	i := slices.IndexFunc(r.Entries, func(e output.Entry) bool { return e.Process.PID == cmd.Process.Pid })
+	i := slices.IndexFunc(r.Entries, func(e report.Entry) bool { return e.Process.PID == cmd.Process.Pid })
 	if i < 0 {
 		t.Fatalf("steady.sh (PID %d) not found: %+v", cmd.Process.Pid, r.Entries)
 	}

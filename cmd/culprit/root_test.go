@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -9,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/rrchelbi/culprit/internal/output"
+	"github.com/rrchelbi/culprit/internal/report"
 )
 
 func TestRunJSON(t *testing.T) {
@@ -21,10 +22,10 @@ func TestRunJSON(t *testing.T) {
 	defer f.Close()
 
 	var stdout, stderr bytes.Buffer
-	if ec := run([]string{"-w", "--json", "--sample", "100ms", path}, &stdout, &stderr); ec != ExitOK {
+	if ec := run(context.Background(), []string{"-w", "--json", "--sample", "100ms", path}, &stdout, &stderr); ec != ExitOK {
 		t.Fatalf("exit %d: %s", ec, stderr.String())
 	}
-	var res output.Report
+	var res report.Report
 	if err := json.Unmarshal(stdout.Bytes(), &res); err != nil {
 		t.Fatalf("stdout is not JSON: %v\n%s", err, stdout.String())
 	}
@@ -49,7 +50,7 @@ func TestRunText(t *testing.T) {
 	defer f.Close()
 
 	var stdout, stderr bytes.Buffer
-	if ec := run([]string{"--sample", "0", path}, &stdout, &stderr); ec != ExitOK {
+	if ec := run(context.Background(), []string{"--sample", "0", path}, &stdout, &stderr); ec != ExitOK {
 		t.Fatalf("exit %d: %s", ec, stderr.String())
 	}
 	if !strings.Contains(stdout.String(), strconv.Itoa(os.Getpid())) {
@@ -58,17 +59,64 @@ func TestRunText(t *testing.T) {
 }
 
 func TestRunUsage(t *testing.T) {
-	for _, args := range [][]string{{}, {"a", "b"}, {"--nope", "a"}} {
+	for _, args := range [][]string{{}, {"a", "b"}, {"--nope", "a"}, {"--completion", "bash", "a"}, {"--completion", "tcsh"}} {
 		var stdout, stderr bytes.Buffer
-		if ec := run(args, &stdout, &stderr); ec != ExitUsage {
-			t.Errorf("run(%q) = %d, want %d", args, ec, ExitUsage)
+		if ec := run(context.Background(), args, &stdout, &stderr); ec != ExitUsage {
+			t.Errorf("run(context.Background(), %q) = %d, want %d", args, ec, ExitUsage)
 		}
 	}
 }
 
 func TestRunMissingFile(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	if ec := run([]string{"/nonexistent/culprit"}, &stdout, &stderr); ec != ExitFailure {
+	if ec := run(context.Background(), []string{"/nonexistent/culprit"}, &stdout, &stderr); ec != ExitFailure {
 		t.Errorf("exit %d, want %d", ec, ExitFailure)
+	}
+}
+
+func runOK(t *testing.T, args ...string) string {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	if ec := run(context.Background(), args, &stdout, &stderr); ec != ExitOK {
+		t.Fatalf("run(%q) = %d: %s", args, ec, stderr.String())
+	}
+	return stdout.String()
+}
+
+func TestRunVersion(t *testing.T) {
+	for _, flag := range []string{"--version", "-V"} {
+		if out := runOK(t, flag); !strings.HasPrefix(out, "culprit ") {
+			t.Errorf("%s printed %q", flag, out)
+		}
+	}
+}
+
+// A file named like a former subcommand must be scanned like any other.
+func TestRunFileNamedLikeACommand(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	for _, name := range []string{"version", "help", "completion"} {
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if out := runOK(t, "--sample", "0", name); !strings.Contains(out, filepath.Join(dir, name)) {
+			t.Errorf("culprit %s did not scan the file:\n%s", name, out)
+		}
+	}
+}
+
+func TestRunCompletion(t *testing.T) {
+	for _, shell := range []string{"bash", "zsh", "fish"} {
+		if out := runOK(t, "--completion", shell); !strings.Contains(out, "culprit") {
+			t.Errorf("%s completion looks empty:\n%.200s", shell, out)
+		}
+	}
+}
+
+func TestRunDirectory(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if ec := run(context.Background(), []string{t.TempDir()}, &stdout, &stderr); ec != ExitFailure ||
+		!strings.Contains(stderr.String(), "directory mode is not supported yet") {
+		t.Errorf("exit %d, stderr %q", ec, stderr.String())
 	}
 }

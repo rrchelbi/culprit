@@ -1,6 +1,7 @@
 package growth
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -68,7 +69,7 @@ func TestMeasureSeesActiveWriter(t *testing.T) {
 	pid := os.Getpid()
 	activeFD := Descriptor{pid, int(active.Fd())}
 	idleFD := Descriptor{pid, int(idle.Fd())}
-	r, err := Measure(path, 300*time.Millisecond, 50*time.Millisecond, []Descriptor{activeFD, idleFD})
+	r, err := Measure(context.Background(), path, 300*time.Millisecond, 50*time.Millisecond, []Descriptor{activeFD, idleFD})
 	close(stop)
 	<-done
 	if err != nil {
@@ -90,14 +91,32 @@ func TestMeasureSurvivesDeletion(t *testing.T) {
 	}
 	time.AfterFunc(50*time.Millisecond, func() { os.Remove(path) })
 
-	r, err := Measure(path, 200*time.Millisecond, 20*time.Millisecond, nil)
+	r, err := Measure(context.Background(), path, 200*time.Millisecond, 20*time.Millisecond, nil)
 	if err != nil || r.EndSize != 5 {
 		t.Errorf("Measure = %+v, %v", r, err)
 	}
 }
 
 func TestMeasureMissingFile(t *testing.T) {
-	if _, err := Measure(filepath.Join(t.TempDir(), "nope"), time.Millisecond, time.Millisecond, nil); !os.IsNotExist(err) {
+	if _, err := Measure(context.Background(), filepath.Join(t.TempDir(), "nope"), time.Millisecond, time.Millisecond, nil); !os.IsNotExist(err) {
 		t.Errorf("err = %v, want not-exist", err)
+	}
+}
+
+func TestMeasureStopsWhenCancelled(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "x.log")
+	if err := os.WriteFile(path, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(100*time.Millisecond, cancel)
+
+	start := time.Now()
+	r, err := Measure(ctx, path, 10*time.Second, 50*time.Millisecond, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second || !r.Interrupted || r.Seconds <= 0 {
+		t.Errorf("after %s: %+v, want an interrupted result of about 0.1s", elapsed, r)
 	}
 }
