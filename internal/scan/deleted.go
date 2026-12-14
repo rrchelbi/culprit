@@ -39,6 +39,12 @@ func Deleted(opts Options) (DeletedResult, error) {
 	if err != nil {
 		return DeletedResult{}, err
 	}
+	// Only files found through a descriptor count: a deleted file that is
+	// only mapped is nearly always a library replaced by an upgrade, and
+	// its holders need a restart, not an investigation.
+	if err := addMappings(found, targets, opts); err != nil {
+		return DeletedResult{}, err
+	}
 
 	res := DeletedResult{Files: []Result{}, Denied: denied}
 	for k, matches := range found {

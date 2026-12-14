@@ -65,6 +65,11 @@ func (p Process) Command() string {
 type Match struct {
 	Process Process  `json:"process"`
 	Handles []Handle `json:"handles"`
+	Mapped  *Mapped  `json:"mapped,omitempty"`
+}
+
+func (m Match) Writes() bool {
+	return m.Mapped != nil && m.Mapped.Writable || slices.ContainsFunc(m.Handles, func(h Handle) bool { return h.Mode.Writes() })
 }
 
 type Result struct {
@@ -106,6 +111,9 @@ func Scan(path string, opts Options) (Result, error) {
 	key := fileKey{t.Dev, t.Ino}
 	found, denied, err := collect(opts, func(_ int, f descriptor) bool { return f.key() == key })
 	if err != nil {
+		return Result{}, err
+	}
+	if err := addMappings(found, map[fileKey]Target{key: t}, opts); err != nil {
 		return Result{}, err
 	}
 	matches := found[key]
