@@ -90,7 +90,10 @@ It only prints these commands and never runs them.`,
 			var descriptors []growth.Descriptor
 			var writers []advise.Writer
 			for _, m := range res.Matches {
-				o := origin.Detect(m.Process.PID)
+				o, err := origin.Detect(m.Process.PID)
+				if err != nil {
+					continue
+				}
 				report.Entries = append(report.Entries, output.Entry{Match: m, Origin: o})
 				isWriter := false
 				for _, h := range m.Handles {

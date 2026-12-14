@@ -69,16 +69,20 @@ func (o Origin) String() string {
 
 const maxChainDepth = 64
 
-// Detect never fails: whatever could be read still narrows the origin down.
-func Detect(pid int) Origin {
+// Detect fails only when the process itself is gone. Ancestors that exit
+// meanwhile just shorten the chain.
+func Detect(pid int) (Origin, error) {
 	st, err := proc.ReadStatus(pid)
 	if err != nil {
-		return Origin{Kind: KindUnknown, Chain: []Ancestor{}}
+		return Origin{}, err
 	}
-	cgroupFile, _ := os.ReadFile(proc.Path(pid, "cgroup"))
+	cgroupFile, err := os.ReadFile(proc.Path(pid, "cgroup"))
+	if err != nil {
+		return Origin{}, err
+	}
 	cg := parseCgroup(string(cgroupFile))
 	self := Ancestor{PID: pid, Comm: st.Comm}
-	return classify(self, cg, ancestors(st.PPID), loginService(cg.unit))
+	return classify(self, cg, ancestors(st.PPID), loginService(cg.unit)), nil
 }
 
 func ancestors(pid int) []Ancestor {

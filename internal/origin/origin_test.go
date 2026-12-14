@@ -124,7 +124,10 @@ func TestDetectChild(t *testing.T) {
 	}
 	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
 
-	o := Detect(cmd.Process.Pid)
+	o, err := Detect(cmd.Process.Pid)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(o.Chain) < 2 || o.Chain[0].PID != os.Getpid() || o.Chain[1].PID != os.Getppid() {
 		t.Errorf("chain = %+v, want it to start with %d, %d", o.Chain, os.Getpid(), os.Getppid())
 	}
@@ -138,8 +141,8 @@ func TestDetectGoneProcess(t *testing.T) {
 	if err := cmd.Run(); err != nil {
 		t.Fatal(err)
 	}
-	if o := Detect(cmd.Process.Pid); o.Kind != KindUnknown {
-		t.Errorf("Detect(exited) = %+v", o)
+	if _, err := Detect(cmd.Process.Pid); err == nil {
+		t.Error("Detect succeeded for an exited process")
 	}
 }
 
@@ -154,7 +157,8 @@ func TestDetectUserService(t *testing.T) {
 	t.Cleanup(func() { exec.Command("systemctl", "--user", "stop", unit).Run() })
 
 	pid := waitForPID(t, "systemctl", "--user", "show", "-p", "MainPID", "--value", unit)
-	if got, want := Detect(pid).String(), "user service "+unit+".service"; got != want {
+	o, err := Detect(pid)
+	if got, want := o.String(), "user service "+unit+".service"; err != nil || got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
@@ -174,7 +178,10 @@ func TestDetectDockerContainer(t *testing.T) {
 	t.Cleanup(func() { exec.Command("docker", "stop", "-t", "0", id).Run() })
 
 	pid := waitForPID(t, "docker", "inspect", "-f", "{{.State.Pid}}", id)
-	o := Detect(pid)
+	o, err := Detect(pid)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if o.Kind != KindContainer || o.ContainerID != id || o.Runtime != "docker" {
 		t.Errorf("got %+v, want docker container %s", o, id)
 	}

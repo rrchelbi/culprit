@@ -1,0 +1,126 @@
+# whyfile
+
+A file is filling up your disk. `whyfile <path>` tells you **who** is writing
+to it, **what started them**, **how fast** it grows, and **how to stop them**.
+
+Linux only.
+
+```
+$ whyfile -w /var/log/demo/app.log
+/var/log/demo/app.log (device 0:33, inode 3550)
+
+PID    PPID   USER  FD  MODE        WRITING  ORIGIN                                 COMMAND
+10371  1384   rr3d  3   w (append)  yes      user service whyfile-offender.service  /bin/sh offenders/steady.sh /var/log/demo/app.log
+10464  10434  rr3d  3   w (append)  yes      docker b5f8794ca7e6                    sh -c exec 3>>'/logs/app.log'; while :; do echo container >&3; sleep 0.1; done
+10516  10247  rr3d  3   w (append)  yes      ssh                                    /bin/sh offenders/steady.sh /var/log/demo/app.log
+10613  10464  rr3d  3   w (append)  idle     docker b5f8794ca7e6                    sleep 0.1
+
+Growth:  +262 B/s over 3.0s (1.3 KiB → 2.1 KiB)
+Disk:    1.7 GiB available, full in about 79 days at this rate
+
+To stop it (whyfile has not run any of these):
+
+  user service whyfile-offender.service, PID 10371
+    $ systemctl --user stop whyfile-offender.service
+    Restart=always: killing its processes would only restart them.
+
+  docker b5f8794ca7e6, PIDs 10464 10613
+    $ docker stop whyfile-offender
+    Restart policy always: it comes back when Docker restarts; docker update --restart=no whyfile-offender prevents that.
+
+  ssh, PID 10516
+    $ kill 10516
+```
+
+## Install
+
+Needs Go 1.27 or later.
+
+```
+go build -o bin/whyfile ./cmd/whyfile
+```
+
+## Usage
+
+```
+whyfile [flags] <path>
+
+  -w, --writers         only show descriptors open for writing
+      --json            print the result as JSON
+      --sample duration how long to watch the file grow; 0 to skip (default 3s)
+```
+
+Run it as root to see every process. Without root, whyfile cannot read the
+open files of other users' processes; it says how many it skipped.
+
+whyfile only prints the commands to stop a writer. It never runs them.
+
+## What it reports
+
+**Origin.** What started each writer:
+
+| Origin | Means | Suggested fix |
+|---|---|---|
+| `service nginx.service` | a systemd system service | `systemctl stop`, plus its timer if one starts it |
+| `user service foo.service` | a systemd user service | `systemctl --user stop` |
+| `docker 3f2a9c1b7e4d` | a container (also Podman and Kubernetes) | `docker stop`, or `docker compose stop` for Compose |
+| `cron` | a cron or `at` job | `kill`, and the crontab line to remove |
+| `ssh` | started from an SSH login | `kill` |
+| `manual`, `manual (tmux)` | started from a local shell or inside tmux/screen | `kill` |
+| `unknown` | none of the above could be recognised | `kill` |
+
+**Writing.** Whether each write descriptor actually wrote during sampling, or
+is just held open.
+
+**Growth.** How fast the file grew while sampled, and when the filesystem will
+be full at that rate. A file that grows while no process holds it open has a
+writer that opens and closes it on each write, such as `echo >> file`.
+
+## How it works
+
+- **Scan.** Walk `/proc/<pid>/fd` and compare each descriptor's device and
+  inode with the file's, so hard links, symlinks and bind mounts all match.
+  The access mode comes from `/proc/<pid>/fdinfo`.
+- **Origin.** Combine the process's cgroup, which survives reparenting and
+  names services and containers, with its parent chain, which shows cron, SSH,
+  tmux or a shell. A job whose parent exited is still matched to its SSH login
+  through `/run/systemd/sessions`.
+- **Growth.** Sample the size through an `O_PATH` descriptor, which follows
+  the inode through renames, and divide the free space from `statfs` by the
+  rate. A descriptor whose offset moved is an active writer.
+- **Advice.** Read `systemctl show`, `docker inspect` and the crontabs to pick
+  the right command, and print it.
+
+## Try it
+
+[`offenders/`](offenders) holds small misbehaving writers. Each takes the file
+to write to:
+
+| Script | Writes | Shows |
+|---|---|---|
+| `steady.sh` | a line every 100 ms, file held open | a manual run |
+| `reopen.sh` | a line every 100 ms with `>>` | a writer whyfile can't catch open |
+| `service.sh` | `steady.sh` as a user service with `Restart=always` | a service that comes back when killed |
+| `container.sh` | from a Docker container with `--restart always` | a container |
+| `cron.sh install` | `steady.sh` every minute from your crontab | a cron job (`cron.sh remove` undoes it) |
+| `deleter.sh` | to a log it deleted | a deleted file still filling the disk (not detected yet) |
+
+```
+offenders/service.sh /tmp/demo.log
+whyfile /tmp/demo.log
+systemctl --user stop whyfile-offender
+```
+
+## Tests
+
+```
+go test ./...                                   # unit tests
+go test -tags integration ./cmd/whyfile         # runs the offenders; needs systemd, Docker
+WHYFILE_TEST_CRON=1 go test -tags integration -run Cron ./cmd/whyfile   # edits your crontab
+```
+
+## Not yet
+
+- Deleted files that are still held open, memory-mapped files, and a directory
+  mode such as `whyfile /var/log`.
+- `--watch`, using fanotify to catch writers too short-lived for a scan.

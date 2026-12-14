@@ -1,0 +1,186 @@
+//go:build integration
+
+// These tests start the scripts in offenders/ and check what whyfile says
+// about them. They start user services and containers, so they only run
+// with: go test -tags integration ./cmd/whyfile
+// The cron test also edits your crontab and needs WHYFILE_TEST_CRON=1.
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/rrchelbi/whyfile/internal/advise"
+	"github.com/rrchelbi/whyfile/internal/origin"
+	"github.com/rrchelbi/whyfile/internal/output"
+)
+
+func offender(name string) string {
+	path, err := filepath.Abs(filepath.Join("..", "..", "offenders", name))
+	if err != nil {
+		panic(err)
+	}
+	return path
+}
+
+func uniqueName() string {
+	return "whyfile-offender-" + strconv.Itoa(os.Getpid())
+}
+
+func logFile(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "offender.log")
+	if err := os.WriteFile(path, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func startBackground(t *testing.T, script, log string) *exec.Cmd {
+	t.Helper()
+	cmd := exec.Command(offender(script), log)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
+	return cmd
+}
+
+func runSetup(t *testing.T, script string, args ...string) {
+	t.Helper()
+	cmd := exec.Command(offender(script), args...)
+	cmd.Env = append(os.Environ(), "WHYFILE_OFFENDER="+uniqueName())
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Skipf("%s: %v\n%s", script, err, out)
+	}
+}
+
+func waitUntilWritten(t *testing.T, path string, within time.Duration) {
+	t.Helper()
+	for deadline := time.Now().Add(within); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		if fi, err := os.Stat(path); err == nil && fi.Size() > 0 {
+			return
+		}
+	}
+	t.Fatalf("nothing was written to %s within %s", path, within)
+}
+
+func whyfile(t *testing.T, args ...string) output.Report {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	if ec := run(append([]string{"--json", "--sample", "1s"}, args...), &stdout, &stderr); ec != ExitOK {
+		t.Fatalf("whyfile %v: exit %d: %s", args, ec, stderr.String())
+	}
+	var r output.Report
+	if err := json.Unmarshal(stdout.Bytes(), &r); err != nil {
+		t.Fatalf("whyfile output is not JSON: %v", err)
+	}
+	return r
+}
+
+func entryFor(t *testing.T, r output.Report, kind origin.Kind) output.Entry {
+	t.Helper()
+	for _, e := range r.Entries {
+		if e.Origin.Kind == kind {
+			return e
+		}
+	}
+	t.Fatalf("no writer of kind %s in %+v", kind, r.Entries)
+	return output.Entry{}
+}
+
+func adviceWith(t *testing.T, r output.Report, command string, note string) {
+	t.Helper()
+	i := slices.IndexFunc(r.Advice, func(a advise.Advice) bool {
+		return slices.ContainsFunc(a.Commands, func(c string) bool { return strings.Contains(c, command) })
+	})
+	if i < 0 {
+		t.Fatalf("no advice runs %q: %+v", command, r.Advice)
+	}
+	if note == "" {
+		return
+	}
+	if !slices.ContainsFunc(r.Advice[i].Notes, func(n string) bool { return strings.Contains(n, note) }) {
+		t.Errorf("advice %+v has no note about %q", r.Advice[i], note)
+	}
+}
+
+func TestSteadyWriter(t *testing.T) {
+	log := logFile(t)
+	cmd := startBackground(t, "steady.sh", log)
+	waitUntilWritten(t, log, 5*time.Second)
+
+	r := whyfile(t, "-w", log)
+	i := slices.IndexFunc(r.Entries, func(e output.Entry) bool { return e.Process.PID == cmd.Process.Pid })
+	if i < 0 {
+		t.Fatalf("steady.sh (PID %d) not found: %+v", cmd.Process.Pid, r.Entries)
+	}
+	if k := r.Entries[i].Origin.Kind; k != origin.KindManual && k != origin.KindSSH {
+		t.Errorf("origin = %s, want manual or ssh", k)
+	}
+	if r.Growth == nil || r.Growth.BytesPerSecond <= 0 || !r.Growth.IsActive(cmd.Process.Pid, 3) {
+		t.Errorf("growth = %+v, want steady.sh active", r.Growth)
+	}
+	adviceWith(t, r, "kill "+strconv.Itoa(cmd.Process.Pid), "")
+}
+
+func TestReopeningWriter(t *testing.T) {
+	log := logFile(t)
+	startBackground(t, "reopen.sh", log)
+	waitUntilWritten(t, log, 5*time.Second)
+
+	if r := whyfile(t, log); r.Growth == nil || r.Growth.BytesPerSecond <= 0 {
+		t.Errorf("growth = %+v, want the file to grow", r.Growth)
+	}
+}
+
+func TestServiceWithRestartAlways(t *testing.T) {
+	log := logFile(t)
+	runSetup(t, "service.sh", log)
+	t.Cleanup(func() { exec.Command("systemctl", "--user", "stop", uniqueName()).Run() })
+	waitUntilWritten(t, log, 5*time.Second)
+
+	r := whyfile(t, "-w", log)
+	if e := entryFor(t, r, origin.KindUserService); e.Origin.Unit != uniqueName()+".service" {
+		t.Errorf("unit = %q", e.Origin.Unit)
+	}
+	adviceWith(t, r, "systemctl --user stop "+uniqueName()+".service", "Restart=always")
+}
+
+func TestDockerContainer(t *testing.T) {
+	if exec.Command("docker", "image", "inspect", "alpine:3").Run() != nil {
+		t.Skip("docker or the alpine:3 image is not available")
+	}
+	log := logFile(t)
+	runSetup(t, "container.sh", log)
+	t.Cleanup(func() { exec.Command("docker", "rm", "-f", uniqueName()).Run() })
+	waitUntilWritten(t, log, 15*time.Second)
+
+	r := whyfile(t, "-w", log)
+	if e := entryFor(t, r, origin.KindContainer); e.Origin.Runtime != "docker" {
+		t.Errorf("runtime = %q", e.Origin.Runtime)
+	}
+	adviceWith(t, r, "docker stop "+uniqueName(), "Restart policy always")
+}
+
+func TestCronJob(t *testing.T) {
+	if os.Getenv("WHYFILE_TEST_CRON") != "1" {
+		t.Skip("edits your crontab; set WHYFILE_TEST_CRON=1 to run")
+	}
+	log := logFile(t)
+	runSetup(t, "cron.sh", "install", log)
+	t.Cleanup(func() { exec.Command(offender("cron.sh"), "remove").Run() })
+	waitUntilWritten(t, log, 70*time.Second)
+
+	r := whyfile(t, "-w", log)
+	entryFor(t, r, origin.KindCron)
+	adviceWith(t, r, "crontab -e", "whyfile-offender")
+}
