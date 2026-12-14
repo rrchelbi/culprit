@@ -165,13 +165,16 @@ the amd64 and arm64 builds, and the integration tests in a separate job.
 
 ## Contributing
 
-- Work happens on branches named for what they change, such as
-  `feat/deleted-files` or `fix/cron-lookup`. `main` only takes a merge when a
-  release is cut, so it always matches the latest release.
+- `main` only holds releases. `develop` collects finished work until the next
+  release.
+- Start each change from `develop` on a branch named for what it changes, such
+  as `feat/directory-mode` or `fix/cron-lookup`, and merge it back into
+  `develop` through a pull request once CI passes.
 - Commit messages follow [Conventional Commits](https://www.conventionalcommits.org):
-  `feat(scan): …`, `fix: …`, `docs: …`, `ci: …`.
-- To release, merge into `main`, rename `[Unreleased]` in `CHANGELOG.md` to
-  the version, and push a tag such as `v0.2.0` from `main`.
+  `feat(scan): …`, `fix: …`, `docs: …`, `ci: …`. Add each user-visible change
+  to `[Unreleased]` in `CHANGELOG.md`.
+- To release, rename `[Unreleased]` to the version on `develop`, merge `develop`
+  into `main`, and push a tag such as `v0.2.0` from `main`.
 
 ## License
 
