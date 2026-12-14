@@ -225,3 +225,10 @@ func TestReclaim(t *testing.T) {
 		t.Errorf("root's process: %q", got.Commands)
 	}
 }
+
+func TestNoReclaim(t *testing.T) {
+	got := NoReclaim([]int{4, 9})
+	if len(got.Commands) != 0 || !slices.Equal(got.PIDs, []int{4, 9}) || len(got.Notes) == 0 {
+		t.Errorf("NoReclaim = %+v", got)
+	}
+}

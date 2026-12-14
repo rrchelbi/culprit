@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/rrchelbi/culprit/internal/advise"
+	"golang.org/x/sys/unix"
 )
 
 func TestBuildFindsOwnWriter(t *testing.T) {
@@ -179,5 +180,65 @@ func TestBuildDirectory(t *testing.T) {
 
 	if d, err := BuildDirectory(context.Background(), dir, Options{}); err != nil || len(d.Files) != 1 || d.Files[0].Growth != nil {
 		t.Errorf("without sampling: %+v, %v; want only the held file", d.Files, err)
+	}
+}
+
+func mapShared(t *testing.T, path string) {
+	t.Helper()
+	size := os.Getpagesize()
+	if err := os.WriteFile(path, make([]byte, size), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	mem, err := unix.Mmap(int(f.Fd()), 0, size, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { unix.Munmap(mem) })
+}
+
+func TestBuildCountsMapperAsWriter(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "data")
+	mapShared(t, path)
+
+	r, err := Build(context.Background(), path, Options{WritersOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(r.Advice, func(a advise.Advice) bool { return slices.Contains(a.PIDs, os.Getpid()) }) {
+		t.Errorf("no advice covers our own mapping: %+v", r)
+	}
+}
+
+func TestBuildDeletedMappedOffersNoTruncate(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "data")
+	mapShared(t, path)
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+
+	d, err := BuildDeleted(context.Background(), dir, Options{Sample: 100 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Files) != 1 {
+		t.Fatalf("files = %+v, want only %s", d.Files, path)
+	}
+	r := d.Files[0]
+	if r.Reclaim == nil || len(r.Reclaim.Commands) != 0 || !slices.Equal(r.Reclaim.PIDs, []int{os.Getpid()}) {
+		t.Errorf("reclaim = %+v, want a warning naming our own PID and no command", r.Reclaim)
+	}
+	if r.Growth == nil {
+		t.Error("growth not sampled")
 	}
 }

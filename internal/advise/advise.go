@@ -247,3 +247,16 @@ func (e env) reclaim(holder scan.Process, fd int) Advice {
 			"What the file held is lost."},
 	}
 }
+
+// NoReclaim stands in for Reclaim when processes map the deleted file:
+// truncating it would pull pages out from under them, and their next access
+// to those pages kills them with SIGBUS.
+func NoReclaim(mappers []int) Advice {
+	return Advice{
+		Origin:   "free its space now",
+		PIDs:     mappers,
+		Commands: []string{},
+		Notes: []string{"Truncating it would free its space but crash the processes that map it into memory. " +
+			"The space comes back once every process above lets go of it."},
+	}
+}

@@ -50,14 +50,18 @@ func Text(w io.Writer, r report.Report) error {
 			writeAdvice(tw, a)
 		}
 	}
-	if r.Reclaim != nil {
+	if rc := r.Reclaim; rc != nil {
 		fmt.Fprintln(tw)
-		fmt.Fprintln(tw, "Or, to free its space now without stopping anything (culprit has not run this either):")
-		for _, c := range r.Reclaim.Commands {
+		indent := ""
+		if len(rc.Commands) > 0 {
+			fmt.Fprintln(tw, "Or, to free its space now without stopping anything (culprit has not run this either):")
+			indent = "    "
+		}
+		for _, c := range rc.Commands {
 			fmt.Fprintf(tw, "\n    $ %s\n", c)
 		}
-		for _, n := range r.Reclaim.Notes {
-			fmt.Fprintf(tw, "    %s\n", n)
+		for _, n := range rc.Notes {
+			fmt.Fprintf(tw, "%s%s\n", indent, n)
 		}
 	}
 	return tw.Flush()
@@ -142,6 +146,18 @@ func writeTable(w io.Writer, r report.Report) {
 			fmt.Fprintf(w, "%d\t%d\t%s\t%d\t%s\t", p.PID, p.PPID, p.User, h.FD, mode)
 			if r.Growth != nil {
 				fmt.Fprintf(w, "%s\t", writing(*r.Growth, p.PID, h))
+			}
+			fmt.Fprintf(w, "%s\t%s\n", e.Origin, controlEscaper.Replace(p.Command()))
+		}
+		if m := e.Mapped; m != nil {
+			mode, writes := "r", "-"
+			if m.Writable {
+				// Writes through a mapping move no offset, so sampling cannot tell.
+				mode, writes = "rw (shared)", "?"
+			}
+			fmt.Fprintf(w, "%d\t%d\t%s\tmem\t%s\t", p.PID, p.PPID, p.User, mode)
+			if r.Growth != nil {
+				fmt.Fprintf(w, "%s\t", writes)
 			}
 			fmt.Fprintf(w, "%s\t%s\n", e.Origin, controlEscaper.Replace(p.Command()))
 		}
