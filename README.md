@@ -62,7 +62,7 @@ in `mise.toml`; `mise install` gets them.
 ## Usage
 
 ```
-culprit [flags] <file>
+culprit [flags] <file or dir>
 culprit --deleted [flags] [dir]
 
   -w, --writers             only show descriptors open for writing
@@ -99,6 +99,12 @@ culprit only prints the commands to stop a writer. It never runs them.
 
 **Writing.** Whether each write descriptor actually wrote during sampling, or
 is just held open.
+
+**Directories.** `culprit /var/log` does the same for every file under the
+directory that a process holds open, and also lists files that grew while no
+process held them, fastest growing first. Files are matched by device and
+inode, so one reached through a bind mount still counts. A directory with
+more than 100,000 files is refused; pick a narrower one.
 
 **Deleted files.** `df` says the disk is full but `du` can't find what is using
 it: a process still holds a file that was deleted, and its space only comes back
@@ -182,5 +188,5 @@ MIT, see [LICENSE](LICENSE).
 
 ## Not yet
 
-- Memory-mapped files, and a directory mode such as `culprit /var/log`.
+- Memory-mapped files.
 - `--watch`, using fanotify to catch writers too short-lived for a scan.
