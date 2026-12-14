@@ -240,3 +240,16 @@ func TestNoReclaim(t *testing.T) {
 		t.Errorf("NoReclaim = %+v", got)
 	}
 }
+
+func TestExitedWritersAreNotKilled(t *testing.T) {
+	o := origin.Origin{Kind: origin.KindManual, Chain: []origin.Ancestor{{PID: 9, Comm: "bash"}}}
+	gone := writer(30, me, o)
+	gone.Exited = true
+	checkAdvice(t, adviseOne(t, fakeSystem{}.env(me), gone, writer(31, me, o)), []string{"kill 31"})
+	checkAdvice(t, adviseOne(t, fakeSystem{}.env(me), gone), []string{}, "started by bash (PID 9)")
+
+	cron := origin.Origin{Kind: origin.KindCron, Scheduler: "atd", JobPID: 20}
+	job := writer(20, me, cron)
+	job.Exited = true
+	checkAdvice(t, adviseOne(t, fakeSystem{}.env(me), job), []string{}, "already exited", "atrm")
+}
