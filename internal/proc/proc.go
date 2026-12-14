@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"golang.org/x/sys/unix"
 )
 
 const root = "/proc"
@@ -134,4 +136,82 @@ func ParseFDInfo(s string) (FDInfo, error) {
 		return FDInfo{}, fmt.Errorf("fdinfo has no flags line")
 	}
 	return info, nil
+}
+
+type Mapping struct {
+	Start, End uint64
+	// Perms is as in maps: "rw-s" is a shared writable mapping, whose writes
+	// reach the file.
+	Perms string
+	Dev   uint64
+	Ino   uint64
+	Path  string
+}
+
+func (m Mapping) SharedWritable() bool {
+	return len(m.Perms) == 4 && m.Perms[1] == 'w' && m.Perms[3] == 's'
+}
+
+// ReadFileMappings returns the mappings of files; anonymous memory, the
+// stack and the like are left out.
+func ReadFileMappings(pid int) ([]Mapping, error) {
+	b, err := os.ReadFile(Path(pid, "maps"))
+	if err != nil {
+		return nil, err
+	}
+	return ParseFileMappings(string(b))
+}
+
+func ParseFileMappings(s string) ([]Mapping, error) {
+	var maps []Mapping
+	for line := range strings.Lines(s) {
+		m, err := parseMapping(strings.TrimSuffix(line, "\n"))
+		if err != nil {
+			return nil, err
+		}
+		if m.Ino != 0 {
+			maps = append(maps, m)
+		}
+	}
+	return maps, nil
+}
+
+func parseMapping(line string) (Mapping, error) {
+	var m Mapping
+	rest := line
+	field := func() string {
+		rest = strings.TrimLeft(rest, " ")
+		f, r, _ := strings.Cut(rest, " ")
+		rest = r
+		return f
+	}
+	addresses, perms, _, dev, ino := field(), field(), field(), field(), field()
+	m.Path = strings.TrimLeft(rest, " ")
+	m.Perms = perms
+
+	start, end, ok := strings.Cut(addresses, "-")
+	major, minor, ok2 := strings.Cut(dev, ":")
+	if !ok || !ok2 || len(perms) != 4 {
+		return Mapping{}, fmt.Errorf("maps line %q", line)
+	}
+	var err error
+	if m.Start, err = strconv.ParseUint(start, 16, 64); err != nil {
+		return Mapping{}, fmt.Errorf("maps line %q: %w", line, err)
+	}
+	if m.End, err = strconv.ParseUint(end, 16, 64); err != nil {
+		return Mapping{}, fmt.Errorf("maps line %q: %w", line, err)
+	}
+	maj, err := strconv.ParseUint(major, 16, 32)
+	if err != nil {
+		return Mapping{}, fmt.Errorf("maps line %q: %w", line, err)
+	}
+	minr, err := strconv.ParseUint(minor, 16, 32)
+	if err != nil {
+		return Mapping{}, fmt.Errorf("maps line %q: %w", line, err)
+	}
+	m.Dev = unix.Mkdev(uint32(maj), uint32(minr))
+	if m.Ino, err = strconv.ParseUint(ino, 10, 64); err != nil {
+		return Mapping{}, fmt.Errorf("maps line %q: %w", line, err)
+	}
+	return m, nil
 }
