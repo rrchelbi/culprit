@@ -266,3 +266,27 @@ func TestDirectoryOfWriters(t *testing.T) {
 		t.Errorf("reopen.sh's log should grow with no holder: %+v", r)
 	}
 }
+
+func TestMappedWriter(t *testing.T) {
+	log := logFile(t)
+	cmd := startBackground(t, "mapper.py", log)
+
+	var mapped *report.Entry
+	for deadline := time.Now().Add(5 * time.Second); mapped == nil && time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		r := culprit(t, "-w", log)
+		if i := slices.IndexFunc(r.Entries, func(e report.Entry) bool {
+			return e.Process.PID == cmd.Process.Pid && e.Mapped != nil
+		}); i >= 0 {
+			mapped = &r.Entries[i]
+			if !slices.ContainsFunc(r.Advice, func(a advise.Advice) bool { return slices.Contains(a.PIDs, cmd.Process.Pid) }) {
+				t.Errorf("no advice stops mapper.py: %+v", r.Advice)
+			}
+		}
+	}
+	if mapped == nil {
+		t.Fatalf("mapper.py (PID %d) not found mapping %s", cmd.Process.Pid, log)
+	}
+	if !mapped.Mapped.Writable || mapped.Mapped.Bytes != 1<<20 {
+		t.Errorf("mapped = %+v, want 1 MiB shared and writable", mapped.Mapped)
+	}
+}
