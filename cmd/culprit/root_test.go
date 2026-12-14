@@ -59,7 +59,7 @@ func TestRunText(t *testing.T) {
 }
 
 func TestRunUsage(t *testing.T) {
-	for _, args := range [][]string{{}, {"a", "b"}, {"--nope", "a"}, {"--completion", "bash", "a"}, {"--completion", "tcsh"}} {
+	for _, args := range [][]string{{}, {"a", "b"}, {"--nope", "a"}, {"--completion", "bash", "a"}, {"--completion", "tcsh"}, {"--watch"}, {"--watch", "--deleted", "a"}} {
 		var stdout, stderr bytes.Buffer
 		if ec := run(context.Background(), args, &stdout, &stderr); ec != ExitError {
 			t.Errorf("run(%q) = %d, want %d", args, ec, ExitError)
@@ -203,5 +203,18 @@ func TestRunMissingFileSuggestsDeleted(t *testing.T) {
 	run(context.Background(), []string{filepath.Join(t.TempDir(), "gone.log")}, &stdout, &stderr)
 	if !strings.Contains(stderr.String(), "culprit --deleted") {
 		t.Errorf("stderr = %q", stderr.String())
+	}
+}
+
+func TestRunWatchWithoutRoot(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("running as root")
+	}
+	var stdout, stderr bytes.Buffer
+	if ec := run(context.Background(), []string{"--watch", t.TempDir()}, &stdout, &stderr); ec != ExitError {
+		t.Fatalf("exit %d, want %d", ec, ExitError)
+	}
+	if !strings.Contains(stderr.String(), "--watch needs root") || strings.Contains(stderr.String(), "watching") {
+		t.Errorf("stderr:\n%s", stderr.String())
 	}
 }

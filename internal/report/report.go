@@ -182,6 +182,14 @@ func BuildDirectory(ctx context.Context, dir string, opts Options) (Directory, e
 	return d, nil
 }
 
+func isDirectory(path string) (bool, error) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return false, err
+	}
+	return fi.IsDir(), nil
+}
+
 func rate(r Report) float64 {
 	if r.Growth == nil {
 		return 0
