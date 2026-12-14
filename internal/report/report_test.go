@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -61,5 +62,56 @@ func TestBuildRejectsDirectory(t *testing.T) {
 func TestBuildMissingFile(t *testing.T) {
 	if _, err := Build(context.Background(), filepath.Join(t.TempDir(), "nope"), Options{}); !os.IsNotExist(err) {
 		t.Errorf("err = %v, want not-exist", err)
+	}
+}
+
+func TestBuildDeleted(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "gone.log")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+
+	d, err := BuildDeleted(context.Background(), dir, Options{Sample: 100 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Files) != 1 {
+		t.Fatalf("files = %+v, want only %s", d.Files, path)
+	}
+	r := d.Files[0]
+	if r.Target.Path != path || !r.Target.Deleted || r.Growth == nil || r.Reclaim == nil {
+		t.Errorf("report = %+v", r)
+	}
+	want := "truncate -s 0 /proc/" + strconv.Itoa(os.Getpid()) + "/fd/" + strconv.Itoa(int(f.Fd()))
+	if !slices.Equal(r.Reclaim.Commands, []string{want}) {
+		t.Errorf("reclaim = %q, want %q", r.Reclaim.Commands, want)
+	}
+
+	if d, err := BuildDeleted(context.Background(), dir+"-other", Options{}); err != nil || len(d.Files) != 0 {
+		t.Errorf("other directory: %+v, %v", d.Files, err)
+	}
+}
+
+func TestIsUnder(t *testing.T) {
+	tests := []struct {
+		path, dir string
+		want      bool
+	}{
+		{"/var/log/app.log", "/var/log", true},
+		{"/var/log/nginx/a.log", "/var/log", true},
+		{"/var/logs/app.log", "/var/log", false},
+		{"/tmp/x", "/var/log", false},
+		{"/var/log/app.log", "/", true},
+	}
+	for _, tt := range tests {
+		if got := isUnder(tt.path, tt.dir); got != tt.want {
+			t.Errorf("isUnder(%q, %q) = %v", tt.path, tt.dir, got)
+		}
 	}
 }

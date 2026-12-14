@@ -63,9 +63,11 @@ in `mise.toml`; `mise install` gets them.
 
 ```
 culprit [flags] <file>
+culprit --deleted [flags] [dir]
 
   -w, --writers             only show descriptors open for writing
       --json                print the result as JSON
+      --deleted             list deleted files still held open, optionally under dir
       --sample duration     how long to watch the file grow; 0 to skip (default 3s)
       --completion shell    print a completion script for bash, zsh or fish
   -V, --version             print the version
@@ -98,6 +100,13 @@ culprit only prints the commands to stop a writer. It never runs them.
 **Writing.** Whether each write descriptor actually wrote during sampling, or
 is just held open.
 
+**Deleted files.** `df` says the disk is full but `du` can't find what is using
+it: a process still holds a file that was deleted, and its space only comes back
+once the file is closed. `culprit --deleted` lists every such file, largest
+first, with the same origin, growth and advice, plus a `truncate` command that
+frees the space at once without stopping anything. Give a directory, such as
+`culprit --deleted /var/log`, to keep only the files that were under it.
+
 **Growth.** How fast the file grew while sampled, and when the filesystem will
 be full at that rate. A file that grows while no process holds it open has a
 writer that opens and closes it on each write, such as `echo >> file`.
@@ -129,7 +138,7 @@ to write to:
 | `service.sh` | `steady.sh` as a user service with `Restart=always` | a service that comes back when killed |
 | `container.sh` | from a Docker container with `--restart always` | a container |
 | `cron.sh install` | `steady.sh` every minute from your crontab | a cron job (`cron.sh remove` undoes it) |
-| `deleter.sh` | to a log it deleted | a deleted file still filling the disk (not detected yet) |
+| `deleter.sh` | to a log it deleted | a deleted file still filling the disk (`culprit --deleted`) |
 
 ```
 offenders/service.sh /tmp/demo.log
@@ -154,12 +163,21 @@ with `task dist` and publishes them as a GitHub release with that section as
 its notes. It refuses a tag that has no section. CI (`.github/workflows/ci.yml`) runs `task lint`, `task test` and
 the amd64 and arm64 builds, and the integration tests in a separate job.
 
+## Contributing
+
+- Work happens on branches named for what they change, such as
+  `feat/deleted-files` or `fix/cron-lookup`. `main` only takes a merge when a
+  release is cut, so it always matches the latest release.
+- Commit messages follow [Conventional Commits](https://www.conventionalcommits.org):
+  `feat(scan): …`, `fix: …`, `docs: …`, `ci: …`.
+- To release, merge into `main`, rename `[Unreleased]` in `CHANGELOG.md` to
+  the version, and push a tag such as `v0.2.0` from `main`.
+
 ## License
 
 MIT, see [LICENSE](LICENSE).
 
 ## Not yet
 
-- Deleted files that are still held open, memory-mapped files, and a directory
-  mode such as `culprit /var/log`.
+- Memory-mapped files, and a directory mode such as `culprit /var/log`.
 - `--watch`, using fanotify to catch writers too short-lived for a scan.

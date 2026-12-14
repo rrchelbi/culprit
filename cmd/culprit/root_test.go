@@ -144,3 +144,42 @@ func TestRunDirectory(t *testing.T) {
 		t.Errorf("exit %d, stderr %q", ec, stderr.String())
 	}
 }
+
+func TestRunDeleted(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "gone.log")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+
+	runExpecting(t, ExitNotFound, "--deleted", "--sample", "0", dir)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+
+	out := runOK(t, "--deleted", "--json", "--sample", "0", dir)
+	var d report.Deleted
+	if err := json.Unmarshal([]byte(out), &d); err != nil {
+		t.Fatalf("not JSON: %v\n%s", err, out)
+	}
+	if len(d.Files) != 1 || d.Files[0].Target.Path != path || d.Files[0].Reclaim == nil {
+		t.Errorf("files = %+v", d.Files)
+	}
+	if text := runOK(t, "--deleted", "--sample", "0", dir); !strings.Contains(text, path+" (deleted,") {
+		t.Errorf("text output:\n%s", text)
+	}
+}
+
+func TestRunDeletedUsage(t *testing.T) {
+	runExpecting(t, ExitError, "--deleted", "a", "b")
+}
+
+func TestRunMissingFileSuggestsDeleted(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	run(context.Background(), []string{filepath.Join(t.TempDir(), "gone.log")}, &stdout, &stderr)
+	if !strings.Contains(stderr.String(), "culprit --deleted") {
+		t.Errorf("stderr = %q", stderr.String())
+	}
+}

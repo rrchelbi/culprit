@@ -214,3 +214,14 @@ func TestSeparateOriginsGetSeparateAdvice(t *testing.T) {
 		t.Errorf("groups = %v, want %v", got, want)
 	}
 }
+
+func TestReclaim(t *testing.T) {
+	own := scan.Process{PID: 42, UID: me}
+	if got := (fakeSystem{}).env(me).reclaim(own, 3); !slices.Equal(got.Commands, []string{"truncate -s 0 /proc/42/fd/3"}) {
+		t.Errorf("own process: %q", got.Commands)
+	}
+	root := scan.Process{PID: 7, UID: 0}
+	if got := (fakeSystem{}).env(me).reclaim(root, 5); !slices.Equal(got.Commands, []string{"sudo truncate -s 0 /proc/7/fd/5"}) {
+		t.Errorf("root's process: %q", got.Commands)
+	}
+}

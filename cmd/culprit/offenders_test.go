@@ -196,3 +196,41 @@ func TestCronJob(t *testing.T) {
 	entryFor(t, r, origin.KindCron)
 	adviceWith(t, r, "crontab -e", "culprit-offender")
 }
+
+func TestDeletedLog(t *testing.T) {
+	dir := t.TempDir()
+	log := filepath.Join(dir, "offender.log")
+	cmd := startBackground(t, "deleter.sh", log)
+	waitUntilHeldDeleted(t, cmd.Process.Pid, 3, 5*time.Second)
+
+	var stdout, stderr bytes.Buffer
+	if ec := run(context.Background(), []string{"--deleted", "--json", "--sample", "1s", dir}, &stdout, &stderr); ec != ExitFound {
+		t.Fatalf("exit %d: %s", ec, stderr.String())
+	}
+	var d report.Deleted
+	if err := json.Unmarshal(stdout.Bytes(), &d); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Files) != 1 || d.Files[0].Target.Path != log {
+		t.Fatalf("files = %+v, want only %s", d.Files, log)
+	}
+	r := d.Files[0]
+	if r.Growth == nil || r.Growth.BytesPerSecond <= 0 {
+		t.Errorf("growth = %+v, want the deleted file to grow", r.Growth)
+	}
+	want := "truncate -s 0 /proc/" + strconv.Itoa(cmd.Process.Pid) + "/fd/3"
+	if r.Reclaim == nil || !slices.Equal(r.Reclaim.Commands, []string{want}) {
+		t.Errorf("reclaim = %+v, want %q", r.Reclaim, want)
+	}
+}
+
+func waitUntilHeldDeleted(t *testing.T, pid, fd int, within time.Duration) {
+	t.Helper()
+	link := filepath.Join("/proc", strconv.Itoa(pid), "fd", strconv.Itoa(fd))
+	for deadline := time.Now().Add(within); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		if target, err := os.Readlink(link); err == nil && strings.HasSuffix(target, " (deleted)") {
+			return
+		}
+	}
+	t.Fatalf("PID %d did not hold a deleted file on fd %d within %s", pid, fd, within)
+}
