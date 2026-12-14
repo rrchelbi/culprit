@@ -1,8 +1,10 @@
 name: CI
 
+# Work happens on branches and main only takes releases, so every branch is
+# checked on push.
 on:
   push:
-    branches: [main]
+    branches: ["**"]
   pull_request:
 
 permissions:
