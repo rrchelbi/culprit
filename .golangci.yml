@@ -1,0 +1,19 @@
+version: "2"
+
+linters:
+  settings:
+    errcheck:
+      exclude-functions:
+        # Output goes through a tabwriter; write errors come back from Flush.
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
+        # Closing an O_PATH descriptor cannot lose data.
+        - golang.org/x/sys/unix.Close
+  exclusions:
+    rules:
+      - path: _test\.go
+        linters: [errcheck]
+
+run:
+  build-tags: [integration]

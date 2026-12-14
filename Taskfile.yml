@@ -1,0 +1,94 @@
+version: "3"
+
+vars:
+  BIN: bin/whyfile
+  VERSION:
+    sh: git describe --tags --always --dirty 2>/dev/null || echo dev
+  COMMIT:
+    sh: git rev-parse HEAD 2>/dev/null || echo unknown
+  LDFLAGS: >-
+    -s -w
+    -X github.com/rrchelbi/whyfile/internal/version.Version={{.VERSION}}
+    -X github.com/rrchelbi/whyfile/internal/version.Commit={{.COMMIT}}
+
+tasks:
+  default:
+    cmds:
+      - task --list
+    silent: true
+
+  build:
+    desc: Build bin/whyfile (set GOARCH to cross-compile)
+    env:
+      CGO_ENABLED: "0"
+      GOOS: linux
+    cmds:
+      - go build -trimpath -ldflags '{{.LDFLAGS}}' -o {{.BIN}} ./cmd/whyfile
+
+  run:
+    desc: Build and run whyfile, e.g. task run -- -w /var/log/syslog
+    deps: [build]
+    cmds:
+      - ./{{.BIN}} {{.CLI_ARGS}}
+
+  test:
+    desc: Run the unit tests with the race detector
+    cmds:
+      - go test -race ./...
+
+  test:integration:
+    desc: Run the offenders end to end (needs systemd user services and Docker)
+    cmds:
+      - go test -race -count=1 -tags integration ./...
+
+  cover:
+    desc: Write a coverage report to bin/coverage.html
+    cmds:
+      - mkdir -p bin
+      - go test -coverprofile=bin/coverage.out ./...
+      - go tool cover -html=bin/coverage.out -o bin/coverage.html
+
+  fmt:
+    desc: Format the Go code
+    cmds:
+      - gofmt -w .
+
+  lint:
+    desc: Check formatting, vet, golangci-lint, shellcheck and actionlint
+    cmds:
+      - task: lint:fmt
+      - go vet -tags integration ./...
+      - golangci-lint run ./...
+      - shellcheck offenders/*.sh
+      - actionlint
+
+  lint:fmt:
+    internal: true
+    silent: true
+    cmds:
+      - |
+        unformatted=$(gofmt -l .)
+        if [ -n "$unformatted" ]; then
+          echo "Not gofmt-ed (run task fmt):" >&2
+          echo "$unformatted" >&2
+          exit 1
+        fi
+
+  tidy:
+    desc: Tidy go.mod and fail if it changed
+    cmds:
+      - go mod tidy
+      - git diff --exit-code go.mod go.sum
+
+  ci:
+    desc: What CI runs, minus the integration tests
+    cmds:
+      - task: lint
+      - task: tidy
+      - task: test
+      - task: build
+
+  clean:
+    desc: Remove build output
+    cmds:
+      - rm -rf bin

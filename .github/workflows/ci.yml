@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Lint, test and build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      # Installs task, golangci-lint, shellcheck and actionlint at the
+      # versions pinned in mise.toml.
+      - uses: jdx/mise-action@v2
+      - run: task lint
+      - run: task tidy
+      - run: task test
+      - run: task build
+      - name: Cross-compile for arm64
+        run: GOARCH=arm64 task build
+
+  integration:
+    name: Integration tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: jdx/mise-action@v2
+      # The service tests need systemd-run --user. Without a user manager
+      # they would skip and pass silently, so fail here instead.
+      - name: Start a systemd user manager
+        run: |
+          sudo loginctl enable-linger "$USER"
+          runtime_dir="/run/user/$(id -u)"
+          echo "XDG_RUNTIME_DIR=$runtime_dir" >> "$GITHUB_ENV"
+          for _ in $(seq 30); do
+            [ -S "$runtime_dir/bus" ] && exit 0
+            sleep 1
+          done
+          echo "The systemd user bus did not appear" >&2
+          exit 1
+      - name: Pull the container image the tests use
+        run: docker pull alpine:3
+      - run: task test:integration

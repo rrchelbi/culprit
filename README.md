@@ -40,6 +40,10 @@ Needs Go 1.27 or later.
 go build -o bin/whyfile ./cmd/whyfile
 ```
 
+Or, with [Task](https://taskfile.dev), `task build`, which also stamps the
+version. `task` lists the other tasks. The tools `task lint` uses are pinned
+in `mise.toml`; `mise install` gets them.
+
 ## Usage
 
 ```
@@ -114,10 +118,15 @@ systemctl --user stop whyfile-offender
 ## Tests
 
 ```
-go test ./...                                   # unit tests
-go test -tags integration ./cmd/whyfile         # runs the offenders; needs systemd, Docker
+task test               # unit tests, with the race detector
+task test:integration   # also runs the offenders; needs systemd user services and Docker
+task lint               # gofmt, go vet, golangci-lint, shellcheck, actionlint
+task ci                 # lint, tidy check, tests and build, as CI runs them
 WHYFILE_TEST_CRON=1 go test -tags integration -run Cron ./cmd/whyfile   # edits your crontab
 ```
+
+CI (`.github/workflows/ci.yml`) runs `task lint`, `task tidy`, `task test` and
+the amd64 and arm64 builds, and the integration tests in a separate job.
 
 ## Not yet
 
