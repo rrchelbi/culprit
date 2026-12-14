@@ -57,3 +57,5 @@ jobs:
       - name: Pull the container image the tests use
         run: docker pull alpine:3
       - run: task test:integration
+      # fanotify needs root, and the runner has passwordless sudo.
+      - run: task test:root
