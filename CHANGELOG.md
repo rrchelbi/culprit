@@ -2,6 +2,18 @@
 
 Each release's section here becomes its GitHub release notes.
 
+## [Unreleased]
+
+### Added
+
+- `culprit --deleted [dir]` lists deleted files that processes still hold
+  open, the reason `df` reports a full disk that `du` cannot explain. Files
+  come largest first, each with its holders, their origin, its growth and how
+  to stop them, plus a `truncate -s 0 /proc/<pid>/fd/<n>` command that frees
+  the space at once without stopping anything. A directory keeps only the
+  files that were under it.
+- A path that no longer exists now suggests `culprit --deleted`.
+
 ## [v0.1.0] - 2026-12-14
 
 First release. A file is filling up your disk: `culprit <file>` tells you who
