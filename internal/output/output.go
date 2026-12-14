@@ -73,7 +73,50 @@ func TextDeleted(w io.Writer, d report.Deleted) error {
 	default:
 		fmt.Fprintf(w, "%d deleted files are still held open, using %s.\n", len(d.Files), humanBytes(float64(d.DiskUsage)))
 	}
+	return textFiles(w, d.Files)
+}
+
+func TextDirectory(w io.Writer, d report.Directory) error {
+	held := 0
 	for _, r := range d.Files {
+		if len(r.Entries) > 0 {
+			held++
+		}
+	}
+	grownUnheld := len(d.Files) - held
+	switch {
+	case len(d.Files) == 0:
+		fmt.Fprintf(w, "No file under %s is held open", d.Path)
+		if d.Unreadable == 0 {
+			fmt.Fprintln(w, ".")
+		} else {
+			fmt.Fprintln(w, " in the parts culprit could read.")
+		}
+	case grownUnheld == 0:
+		fmt.Fprintf(w, "%s under %s held open, fastest growing first.\n", files(held), d.Path)
+	default:
+		them := "them"
+		if grownUnheld == 1 {
+			them = "it"
+		}
+		fmt.Fprintf(w, "%s under %s held open, and %s grew with no process holding %s. Fastest growing first.\n",
+			files(held), d.Path, files(grownUnheld), them)
+	}
+	if d.Unreadable > 0 {
+		fmt.Fprintf(w, "%d subdirectories could not be read; run as root to see their files.\n", d.Unreadable)
+	}
+	return textFiles(w, d.Files)
+}
+
+func files(n int) string {
+	if n == 1 {
+		return "1 file"
+	}
+	return strconv.Itoa(n) + " files"
+}
+
+func textFiles(w io.Writer, files []report.Report) error {
+	for _, r := range files {
 		fmt.Fprint(w, "\n────────\n\n")
 		if err := Text(w, r); err != nil {
 			return err

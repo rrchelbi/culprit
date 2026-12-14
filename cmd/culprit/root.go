@@ -62,7 +62,7 @@ func rootCmd() *cobra.Command {
 		completion string
 	)
 	cmd := &cobra.Command{
-		Use:   "culprit [flags] <file>\n  culprit --deleted [flags] [dir]",
+		Use:   "culprit [flags] <file or dir>\n  culprit --deleted [flags] [dir]",
 		Short: "Find which processes are writing to a file, and how to stop them",
 		Long: `culprit lists the processes that hold a file open, with their user,
 command line and origin: a systemd service, a container, a cron job, an SSH
@@ -71,6 +71,10 @@ login or a manual run. Use -w to keep only those writing to it.
 It then watches the file for a few seconds (--sample) to measure how fast it
 grows, which writers are active, and when the disk will be full at that rate.
 Ctrl-C ends the sampling early and still prints the report.
+
+Given a directory, it does the same for every file under it that a process
+holds open, plus any that grew while no process held them, fastest growing
+first.
 
 Finally it suggests how to stop each writer: systemctl for a service,
 docker for a container, the crontab line for a cron job, kill otherwise.
@@ -83,13 +87,14 @@ directory to keep only the files that were under it.
 
 Run it as root to see every user's processes.
 
-Exit status: 0 if a process has the file open (with -w, open for writing)
-or, with --deleted, if a deleted file is held open; 1 if not; 2 on an error
-or wrong usage.`,
+Exit status: 0 if a process has the file open (with -w, open for writing),
+for a directory if any file under it is held open or grew, and with --deleted
+if a deleted file is held open; 1 if not; 2 on an error or wrong usage.`,
 		Example: `  culprit /var/log/syslog
   culprit -w --sample 10s app.log
   culprit --json --sample 0 app.log | jq '.advice'
   sudo culprit /var/log/nginx/access.log
+  sudo culprit -w /var/log
   sudo culprit --deleted /var/log`,
 
 		Version: version.Get().String(),
@@ -146,6 +151,9 @@ or wrong usage.`,
 
 func runFile(cmd *cobra.Command, path string, opts report.Options, asJSON bool) error {
 	r, err := report.Build(cmd.Context(), path, opts)
+	if _, isDir := errors.AsType[report.DirectoryError](err); isDir {
+		return runDirectory(cmd, path, opts, asJSON)
+	}
 	if errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("%w; if it was deleted while still open, culprit --deleted finds it", err)
 	} else if err != nil {
@@ -156,6 +164,21 @@ func runFile(cmd *cobra.Command, path string, opts report.Options, asJSON bool) 
 	}
 	warnDenied(cmd, r.Denied)
 	if len(r.Entries) == 0 {
+		return errNothingOpen
+	}
+	return nil
+}
+
+func runDirectory(cmd *cobra.Command, dir string, opts report.Options, asJSON bool) error {
+	d, err := report.BuildDirectory(cmd.Context(), dir, opts)
+	if err != nil {
+		return err
+	}
+	if err := render(cmd, asJSON, d, func(w io.Writer) error { return output.TextDirectory(w, d) }); err != nil {
+		return err
+	}
+	warnDenied(cmd, d.Denied)
+	if len(d.Files) == 0 {
 		return errNothingOpen
 	}
 	return nil

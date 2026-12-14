@@ -138,10 +138,32 @@ func TestRunCompletion(t *testing.T) {
 }
 
 func TestRunDirectory(t *testing.T) {
-	var stdout, stderr bytes.Buffer
-	if ec := run(context.Background(), []string{t.TempDir()}, &stdout, &stderr); ec != ExitError ||
-		!strings.Contains(stderr.String(), "directory mode is not supported yet") {
-		t.Errorf("exit %d, stderr %q", ec, stderr.String())
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sub", "x.log")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out := runExpecting(t, ExitNotFound, "--sample", "0", dir); !strings.Contains(out, "No file under "+dir+" is held open.") {
+		t.Errorf("empty directory:\n%s", out)
+	}
+
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	var d report.Directory
+	if err := json.Unmarshal([]byte(runOK(t, "--json", "--sample", "0", dir)), &d); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Files) != 1 || d.Files[0].Target.Path != path {
+		t.Errorf("files = %+v, want %s", d.Files, path)
+	}
+	if out := runOK(t, "--sample", "0", dir); !strings.Contains(out, "1 file under "+dir+" held open") {
+		t.Errorf("text output:\n%s", out)
 	}
 }
 

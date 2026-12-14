@@ -115,3 +115,69 @@ func TestIsUnder(t *testing.T) {
 		}
 	}
 }
+
+// appendEvery writes size bytes to path every interval until the test ends,
+// reopening it each time unless f is given.
+func appendEvery(t *testing.T, path string, f *os.File, size int) {
+	t.Helper()
+	done := make(chan struct{})
+	stopped := make(chan struct{})
+	t.Cleanup(func() { close(done); <-stopped })
+	go func() {
+		defer close(stopped)
+		line := make([]byte, size)
+		for {
+			select {
+			case <-done:
+				return
+			case <-time.After(10 * time.Millisecond):
+			}
+			if f != nil {
+				f.Write(line)
+				continue
+			}
+			if g, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0); err == nil {
+				g.Write(line)
+				g.Close()
+			}
+		}
+	}()
+}
+
+func TestBuildDirectory(t *testing.T) {
+	dir := t.TempDir()
+	held := filepath.Join(dir, "held.log")
+	reopened := filepath.Join(dir, "reopened.log")
+	idle := filepath.Join(dir, "idle.log")
+	for _, p := range []string{held, reopened, idle} {
+		if err := os.WriteFile(p, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f, err := os.OpenFile(held, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	appendEvery(t, reopened, nil, 100)
+	appendEvery(t, held, f, 10)
+
+	d, err := BuildDirectory(context.Background(), dir, Options{Sample: 300 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	for _, r := range d.Files {
+		paths = append(paths, r.Target.Path)
+	}
+	if want := []string{reopened, held}; !slices.Equal(paths, want) {
+		t.Fatalf("files = %v, want %v (fastest first, idle.log left out)", paths, want)
+	}
+	if len(d.Files[0].Entries) != 0 || len(d.Files[1].Entries) == 0 {
+		t.Errorf("holders: reopened %d, held %d", len(d.Files[0].Entries), len(d.Files[1].Entries))
+	}
+
+	if d, err := BuildDirectory(context.Background(), dir, Options{}); err != nil || len(d.Files) != 1 || d.Files[0].Growth != nil {
+		t.Errorf("without sampling: %+v, %v; want only the held file", d.Files, err)
+	}
+}
