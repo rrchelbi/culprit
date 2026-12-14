@@ -20,6 +20,12 @@ Each release's section here becomes its GitHub release notes.
   shared writable mapping counts as a writer, for `-w` and for the advice. A
   deleted file that is mapped gets a warning instead of the `truncate`
   command, which would crash its mappers.
+- `culprit --watch <file or dir>` reports each process as it writes, using
+  fanotify, until Ctrl-C or for `--sample`. It catches writers too short-lived
+  for a scan, such as a cron job running `date >> file`, with their origin, and
+  for those already gone names what started them. Needs root.
+- The origin of a cron job keeps its command line, so its crontab line is
+  found even after it exits.
 
 ## [v0.1.0] - 2026-12-14
 

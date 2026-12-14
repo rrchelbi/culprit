@@ -185,6 +185,14 @@ func TestCronJob(t *testing.T) {
 		[]string{"kill 20"}, "Started by cron as: "+job, "was not found")
 }
 
+func TestCronJobThatExited(t *testing.T) {
+	job := "date >> /tmp/x.log"
+	o := origin.Origin{Kind: origin.KindCron, Scheduler: "cron", JobPID: 20, JobCmdline: []string{"/bin/sh", "-c", job}}
+	own := fakeSystem{commands: map[string]string{"crontab -l": "* * * * * " + job + "\n"}}
+	checkAdvice(t, adviseOne(t, own.env(me), writer(21, me, o)),
+		[]string{"kill 21", "crontab -e"}, "* * * * * "+job)
+}
+
 func TestAtJob(t *testing.T) {
 	o := origin.Origin{Kind: origin.KindCron, Scheduler: "atd", JobPID: 20}
 	checkAdvice(t, adviseOne(t, fakeSystem{}.env(me), writer(20, me, o)),
@@ -231,4 +239,17 @@ func TestNoReclaim(t *testing.T) {
 	if len(got.Commands) != 0 || !slices.Equal(got.PIDs, []int{4, 9}) || len(got.Notes) == 0 {
 		t.Errorf("NoReclaim = %+v", got)
 	}
+}
+
+func TestExitedWritersAreNotKilled(t *testing.T) {
+	o := origin.Origin{Kind: origin.KindManual, Chain: []origin.Ancestor{{PID: 9, Comm: "bash"}}}
+	gone := writer(30, me, o)
+	gone.Exited = true
+	checkAdvice(t, adviseOne(t, fakeSystem{}.env(me), gone, writer(31, me, o)), []string{"kill 31"})
+	checkAdvice(t, adviseOne(t, fakeSystem{}.env(me), gone), []string{}, "started by bash (PID 9)")
+
+	cron := origin.Origin{Kind: origin.KindCron, Scheduler: "atd", JobPID: 20}
+	job := writer(20, me, cron)
+	job.Exited = true
+	checkAdvice(t, adviseOne(t, fakeSystem{}.env(me), job), []string{}, "already exited", "atrm")
 }

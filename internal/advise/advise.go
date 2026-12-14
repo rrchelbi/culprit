@@ -21,6 +21,9 @@ import (
 type Writer struct {
 	Process scan.Process
 	Origin  origin.Origin
+	// Exited writers were caught by a watch but are gone now: there is
+	// nothing left to kill, but what started them may run them again.
+	Exited bool
 }
 
 type Advice struct {
@@ -92,6 +95,10 @@ func (e env) adviseAll(writers []Writer) []Advice {
 		default:
 			a.Commands = []string{e.kill(ws)}
 		}
+		a.Commands = slices.DeleteFunc(a.Commands, func(c string) bool { return c == "" })
+		if !slices.ContainsFunc(ws, func(w Writer) bool { return !w.Exited }) {
+			a.Notes = append([]string{exitedNote(o)}, a.Notes...)
+		}
 		advice = append(advice, a)
 	}
 	return advice
@@ -118,12 +125,29 @@ func pidsOf(writers []Writer) []int {
 	return pids
 }
 
+// kill leaves out the writers that exited, and is empty if all did.
 func (e env) kill(writers []Writer) string {
-	pids := make([]string, len(writers))
-	for i, w := range writers {
-		pids[i] = strconv.Itoa(w.Process.PID)
+	var running []Writer
+	var pids []string
+	for _, w := range writers {
+		if !w.Exited {
+			running = append(running, w)
+			pids = append(pids, strconv.Itoa(w.Process.PID))
+		}
 	}
-	return e.sudoUnlessOwner(writers) + "kill " + strings.Join(pids, " ")
+	if len(running) == 0 {
+		return ""
+	}
+	return e.sudoUnlessOwner(running) + "kill " + strings.Join(pids, " ")
+}
+
+func exitedNote(o origin.Origin) string {
+	killedDirectly := o.Kind == origin.KindManual || o.Kind == origin.KindSSH || o.Kind == origin.KindUnknown
+	if !killedDirectly || len(o.Chain) == 0 {
+		return "It has already exited."
+	}
+	return fmt.Sprintf("It has already exited. It was started by %s (PID %d), which may run it again.",
+		o.Chain[0].Comm, o.Chain[0].PID)
 }
 
 func (e env) sudoUnlessOwner(writers []Writer) string {

@@ -3,6 +3,7 @@ package scan
 import (
 	"os/user"
 	"strconv"
+	"sync"
 	"syscall"
 
 	"github.com/rrchelbi/culprit/internal/proc"
@@ -47,4 +48,16 @@ func readProcess(pid int, userNames map[int]string) (Process, error) {
 	}
 	p.User = name
 	return p, nil
+}
+
+var (
+	describeMu    sync.Mutex
+	describeNames = map[int]string{}
+)
+
+// Describe reads one process's details. It is safe for concurrent use.
+func Describe(pid int) (Process, error) {
+	describeMu.Lock()
+	defer describeMu.Unlock()
+	return readProcess(pid, describeNames)
 }

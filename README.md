@@ -64,10 +64,12 @@ in `mise.toml`; `mise install` gets them.
 ```
 culprit [flags] <file or dir>
 culprit --deleted [flags] [dir]
+culprit --watch [flags] <file or dir>
 
   -w, --writers             only show descriptors open for writing
       --json                print the result as JSON
       --deleted             list deleted files still held open, optionally under dir
+      --watch               report processes as they write, until Ctrl-C or for --sample (needs root)
       --sample duration     how long to watch the file grow; 0 to skip (default 3s)
       --completion shell    print a completion script for bash, zsh or fish
   -V, --version             print the version
@@ -123,6 +125,15 @@ Give a directory, such as `culprit --deleted /var/log`, to keep only the files
 that were under it. A deleted file that is only mapped, such as a library
 replaced by an upgrade, is left out.
 
+**Watching.** A scan only sees processes that have the file open at that
+moment. A cron job running `date >> file` once a minute holds it for a few
+milliseconds. `sudo culprit --watch /var/log/app.log` instead reports each
+process as it writes, until Ctrl-C (or for `--sample`, if given), then lists
+them all with their origin, whether they are still running and how to stop
+them. For a writer that already exited, the advice names what started it,
+such as its crontab line or parent process. Given a directory, it watches every
+file under it; subdirectories created during the watch are not covered.
+
 **Growth.** How fast the file grew while sampled, and when the filesystem will
 be full at that rate. A file that grows while no process holds it open has a
 writer that opens and closes it on each write, such as `echo >> file`.
@@ -140,6 +151,9 @@ writer that opens and closes it on each write, such as `echo >> file`.
 - **Growth.** Sample the size through an `O_PATH` descriptor, which follows
   the inode through renames, and divide the free space from `statfs` by the
   rate. A descriptor whose offset moved is an active writer.
+- **Watch.** fanotify reports each open and each write of the file. Every
+  open waits while culprit reads the process and its origin, so even a
+  writer that exits right away is identified. This needs root.
 - **Advice.** Read `systemctl show`, `docker inspect` and the crontabs to pick
   the right command, and print it.
 
@@ -156,6 +170,7 @@ to write to:
 | `container.sh` | from a Docker container with `--restart always` | a container |
 | `cron.sh install` | `steady.sh` every minute from your crontab | a cron job (`cron.sh remove` undoes it) |
 | `deleter.sh` | to a log it deleted | a deleted file still filling the disk (`culprit --deleted`) |
+| `flicker.sh` | a line every 200 ms, each from a new `date` process | a writer only `--watch` can catch |
 | `mapper.py` | through a shared memory mapping, like a database | a `mem` row |
 
 ```
@@ -169,6 +184,7 @@ systemctl --user stop culprit-offender
 ```
 task test               # unit tests, with the race detector
 task test:integration   # also runs the offenders; needs systemd user services and Docker
+task test:root          # the --watch tests, which need root; runs them with sudo
 task lint               # gofmt, go mod tidy, go vet, golangci-lint, shellcheck, actionlint
 task ci                 # lint, tests and build, as CI runs them
 CULPRIT_TEST_CRON=1 go test -tags integration -run Cron ./cmd/culprit   # edits your crontab
@@ -178,8 +194,9 @@ To release, add a section for the version to `CHANGELOG.md`
 (`task release:notes TAG=v0.1.0` previews it), then push a tag such as
 `v0.1.0`. `.github/workflows/release.yml` runs `task ci`, builds the binaries
 with `task dist` and publishes them as a GitHub release with that section as
-its notes. It refuses a tag that has no section. CI (`.github/workflows/ci.yml`) runs `task lint`, `task test` and
-the amd64 and arm64 builds, and the integration tests in a separate job.
+its notes. It refuses a tag that has no section. CI (`.github/workflows/ci.yml`)
+runs `task lint`, `task test` and the amd64 and arm64 builds, and in a
+separate job the integration tests and `task test:root`.
 
 ## Contributing
 
@@ -200,4 +217,4 @@ MIT, see [LICENSE](LICENSE).
 
 ## Not yet
 
-- `--watch`, using fanotify to catch writers too short-lived for a scan.
+- Watching with eBPF, which would also count the bytes each process writes.
