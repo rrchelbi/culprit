@@ -1,0 +1,103 @@
+package growth
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func samplesOf(sizes ...int64) []sample {
+	start := time.Unix(0, 0)
+	s := make([]sample, len(sizes))
+	for i, size := range sizes {
+		s[i] = sample{at: start.Add(time.Duration(i) * time.Second), size: size}
+	}
+	return s
+}
+
+func TestSummarize(t *testing.T) {
+	r := summarize(samplesOf(100, 200, 300, 400), 3000)
+	if r.Seconds != 3 || r.BytesPerSecond != 100 || r.Truncated {
+		t.Errorf("steady growth: %+v", r)
+	}
+	if r.SecondsToFull == nil || *r.SecondsToFull != 30 {
+		t.Errorf("SecondsToFull = %v, want 30", r.SecondsToFull)
+	}
+
+	r = summarize(samplesOf(500, 600, 0, 100), 1000)
+	if !r.Truncated || r.BytesPerSecond != 200.0/3 {
+		t.Errorf("truncated: %+v", r)
+	}
+
+	for _, sizes := range [][]int64{{100, 100, 100}, {100}, {100, 50}} {
+		if r := summarize(samplesOf(sizes...), 1000); r.SecondsToFull != nil {
+			t.Errorf("%v: SecondsToFull = %v, want nil", sizes, *r.SecondsToFull)
+		}
+	}
+}
+
+func TestMeasureSeesActiveWriter(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "x.log")
+	active, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer active.Close()
+	idle, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer idle.Close()
+
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		line := make([]byte, 1024)
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(10 * time.Millisecond):
+				active.Write(line)
+			}
+		}
+	}()
+
+	pid := os.Getpid()
+	activeFD := Descriptor{pid, int(active.Fd())}
+	idleFD := Descriptor{pid, int(idle.Fd())}
+	r, err := Measure(path, 300*time.Millisecond, 50*time.Millisecond, []Descriptor{activeFD, idleFD})
+	close(stop)
+	<-done
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if r.BytesPerSecond <= 0 || r.EndSize <= r.StartSize || r.SecondsToFull == nil {
+		t.Errorf("no growth seen: %+v", r)
+	}
+	if !r.IsActive(activeFD.PID, activeFD.FD) || r.IsActive(idleFD.PID, idleFD.FD) {
+		t.Errorf("ActiveWriters = %v, want only %v", r.ActiveWriters, activeFD)
+	}
+}
+
+func TestMeasureSurvivesDeletion(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "x.log")
+	if err := os.WriteFile(path, []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(50*time.Millisecond, func() { os.Remove(path) })
+
+	r, err := Measure(path, 200*time.Millisecond, 20*time.Millisecond, nil)
+	if err != nil || r.EndSize != 5 {
+		t.Errorf("Measure = %+v, %v", r, err)
+	}
+}
+
+func TestMeasureMissingFile(t *testing.T) {
+	if _, err := Measure(filepath.Join(t.TempDir(), "nope"), time.Millisecond, time.Millisecond, nil); !os.IsNotExist(err) {
+		t.Errorf("err = %v, want not-exist", err)
+	}
+}

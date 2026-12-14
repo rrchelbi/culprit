@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/rrchelbi/whyfile/internal/proc"
 )
 
 func emptyFile(t *testing.T) string {
@@ -168,24 +170,18 @@ func TestScanMissingFile(t *testing.T) {
 	}
 }
 
-func TestParseFDInfo(t *testing.T) {
+func TestHandleFrom(t *testing.T) {
 	tests := []struct {
-		in   string
+		info proc.FDInfo
 		want Handle
 	}{
-		{"pos:\t0\nflags:\t0100000\nmnt_id:\t31\n", Handle{Mode: ModeRead}},
-		{"pos:\t42\nflags:\t02102001\n", Handle{Pos: 42, Mode: ModeWrite, Append: true}},
-		{"pos:\t7\nflags:\t02\n", Handle{Pos: 7, Mode: ModeReadWrite}},
+		{proc.FDInfo{Flags: 0100000}, Handle{Mode: ModeRead}},
+		{proc.FDInfo{Pos: 42, Flags: 02102001}, Handle{Pos: 42, Mode: ModeWrite, Append: true}},
+		{proc.FDInfo{Pos: 7, Flags: 02}, Handle{Pos: 7, Mode: ModeReadWrite}},
 	}
 	for _, tt := range tests {
-		got, err := parseFDInfo(0, tt.in)
-		if err != nil || got != tt.want {
-			t.Errorf("parseFDInfo(%q) = %+v, %v; want %+v", tt.in, got, err, tt.want)
-		}
-	}
-	for _, bad := range []string{"pos:\t0\n", "flags:\t9\n"} {
-		if _, err := parseFDInfo(0, bad); err == nil {
-			t.Errorf("parseFDInfo(%q) succeeded", bad)
+		if got := handleFrom(0, tt.info); got != tt.want {
+			t.Errorf("handleFrom(%+v) = %+v, want %+v", tt.info, got, tt.want)
 		}
 	}
 }

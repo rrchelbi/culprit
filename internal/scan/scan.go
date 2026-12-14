@@ -142,7 +142,7 @@ func handlesOn(pid int, t Target, opts Options) ([]Handle, error) {
 		if st.Dev != t.Dev || st.Ino != t.Ino {
 			continue
 		}
-		h, err := readFDInfo(pid, fd)
+		h, err := readHandle(pid, fd)
 		if err != nil {
 			continue
 		}

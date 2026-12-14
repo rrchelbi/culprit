@@ -1,57 +1,32 @@
 package scan
 
 import (
-	"fmt"
-	"os"
 	"os/user"
 	"strconv"
-	"strings"
 	"syscall"
 
 	"github.com/rrchelbi/whyfile/internal/proc"
 )
 
-func readFDInfo(pid, fd int) (Handle, error) {
-	b, err := os.ReadFile(proc.Path(pid, "fdinfo", strconv.Itoa(fd)))
+func readHandle(pid, fd int) (Handle, error) {
+	info, err := proc.ReadFDInfo(pid, fd)
 	if err != nil {
 		return Handle{}, err
 	}
-	return parseFDInfo(fd, string(b))
+	return handleFrom(fd, info), nil
 }
 
-func parseFDInfo(fd int, s string) (Handle, error) {
-	h := Handle{FD: fd}
-	haveFlags := false
-	for line := range strings.Lines(s) {
-		key, val, ok := strings.Cut(line, ":")
-		if !ok {
-			continue
-		}
-		val = strings.TrimSpace(val)
-		switch key {
-		case "pos":
-			h.Pos, _ = strconv.ParseInt(val, 10, 64)
-		case "flags":
-			flags, err := strconv.ParseUint(val, 8, 64) // fdinfo prints flags in octal
-			if err != nil {
-				return Handle{}, fmt.Errorf("fdinfo flags %q: %w", val, err)
-			}
-			haveFlags = true
-			switch flags & syscall.O_ACCMODE {
-			case syscall.O_WRONLY:
-				h.Mode = ModeWrite
-			case syscall.O_RDWR:
-				h.Mode = ModeReadWrite
-			default:
-				h.Mode = ModeRead
-			}
-			h.Append = flags&syscall.O_APPEND != 0
-		}
+func handleFrom(fd int, info proc.FDInfo) Handle {
+	h := Handle{FD: fd, Pos: info.Pos, Append: info.Flags&syscall.O_APPEND != 0}
+	switch info.Flags & syscall.O_ACCMODE {
+	case syscall.O_WRONLY:
+		h.Mode = ModeWrite
+	case syscall.O_RDWR:
+		h.Mode = ModeReadWrite
+	default:
+		h.Mode = ModeRead
 	}
-	if !haveFlags {
-		return Handle{}, fmt.Errorf("fdinfo for fd %d has no flags line", fd)
-	}
-	return h, nil
+	return h
 }
 
 func readProcess(pid int, userNames map[int]string) (Process, error) {

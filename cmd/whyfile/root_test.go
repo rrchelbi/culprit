@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/rrchelbi/whyfile/internal/scan"
+	"github.com/rrchelbi/whyfile/internal/output"
 )
 
 func TestRunJSON(t *testing.T) {
@@ -21,19 +21,22 @@ func TestRunJSON(t *testing.T) {
 	defer f.Close()
 
 	var stdout, stderr bytes.Buffer
-	if ec := run([]string{"-w", "--json", path}, &stdout, &stderr); ec != ExitOK {
+	if ec := run([]string{"-w", "--json", "--sample", "100ms", path}, &stdout, &stderr); ec != ExitOK {
 		t.Fatalf("exit %d: %s", ec, stderr.String())
 	}
-	var res scan.Result
+	var res output.Report
 	if err := json.Unmarshal(stdout.Bytes(), &res); err != nil {
 		t.Fatalf("stdout is not JSON: %v\n%s", err, stdout.String())
 	}
 	found := false
-	for _, m := range res.Matches {
+	for _, m := range res.Entries {
 		found = found || m.Process.PID == os.Getpid()
 	}
 	if !found {
 		t.Errorf("own process missing from %s", stdout.String())
+	}
+	if res.Growth == nil || res.Growth.Seconds < 0.1 {
+		t.Errorf("growth missing or too short: %+v", res.Growth)
 	}
 }
 
@@ -46,7 +49,7 @@ func TestRunText(t *testing.T) {
 	defer f.Close()
 
 	var stdout, stderr bytes.Buffer
-	if ec := run([]string{path}, &stdout, &stderr); ec != ExitOK {
+	if ec := run([]string{"--sample", "0", path}, &stdout, &stderr); ec != ExitOK {
 		t.Fatalf("exit %d: %s", ec, stderr.String())
 	}
 	if !strings.Contains(stdout.String(), strconv.Itoa(os.Getpid())) {

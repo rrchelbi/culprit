@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 
+	"github.com/rrchelbi/whyfile/internal/growth"
 	"github.com/rrchelbi/whyfile/internal/origin"
 	"github.com/rrchelbi/whyfile/internal/output"
 	"github.com/rrchelbi/whyfile/internal/scan"
@@ -51,17 +53,23 @@ func run(args []string, stdout, stderr io.Writer) ExitCode {
 
 }
 
+const sampleInterval = 250 * time.Millisecond
+
 func rootCmd() *cobra.Command {
 	var (
 		opts   scan.Options
 		asJSON bool
+		sample time.Duration
 	)
 	cmd := &cobra.Command{
 		Use:   "whyfile <path>",
 		Short: "Find which processes are writing to a file",
 		Long: `whyfile lists the processes that hold a file open, with their user,
 command line and origin: a systemd service, a container, a cron job, an SSH
-login or a manual run. Use -w to keep only those writing to it.`,
+login or a manual run. Use -w to keep only those writing to it.
+
+It then watches the file for a few seconds (--sample) to measure how fast it
+grows, which writers are active, and when the disk will be full at that rate.`,
 
 		Args: exactlyOneArg,
 
@@ -74,8 +82,21 @@ login or a manual run. Use -w to keep only those writing to it.`,
 				return err
 			}
 			report := output.Report{Target: res.Target, Entries: []output.Entry{}, Denied: res.Denied}
+			var writers []growth.Descriptor
 			for _, m := range res.Matches {
 				report.Entries = append(report.Entries, output.Entry{Match: m, Origin: origin.Detect(m.Process.PID)})
+				for _, h := range m.Handles {
+					if h.Mode.Writes() {
+						writers = append(writers, growth.Descriptor{PID: m.Process.PID, FD: h.FD})
+					}
+				}
+			}
+			if sample > 0 {
+				g, err := growth.Measure(res.Target.Path, sample, sampleInterval, writers)
+				if err != nil {
+					return err
+				}
+				report.Growth = &g
 			}
 			out := cmd.OutOrStdout()
 			if asJSON {
@@ -97,6 +118,7 @@ login or a manual run. Use -w to keep only those writing to it.`,
 
 	cmd.Flags().BoolVarP(&opts.WritersOnly, "writers", "w", false, "only show descriptors open for writing")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the result as JSON")
+	cmd.Flags().DurationVar(&sample, "sample", 3*time.Second, "how long to watch the file grow; 0 to skip")
 
 	cmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
 		return UsageError{err}

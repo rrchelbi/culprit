@@ -48,3 +48,15 @@ func TestPIDsIncludesSelf(t *testing.T) {
 		t.Error("own PID missing")
 	}
 }
+
+func TestParseFDInfo(t *testing.T) {
+	got, err := ParseFDInfo("pos:\t42\nflags:\t02102001\nmnt_id:\t31\n")
+	if want := (FDInfo{Pos: 42, Flags: 02102001}); err != nil || got != want {
+		t.Errorf("ParseFDInfo = %+v, %v; want %+v", got, err, want)
+	}
+	for _, bad := range []string{"pos:\t0\n", "flags:\t9\n"} {
+		if _, err := ParseFDInfo(bad); err == nil {
+			t.Errorf("ParseFDInfo(%q) succeeded", bad)
+		}
+	}
+}

@@ -96,3 +96,42 @@ func ParseCmdline(b []byte) []string {
 	}
 	return strings.Split(string(b), "\x00")
 }
+
+type FDInfo struct {
+	Pos   int64
+	Flags uint64
+}
+
+func ReadFDInfo(pid, fd int) (FDInfo, error) {
+	b, err := os.ReadFile(Path(pid, "fdinfo", strconv.Itoa(fd)))
+	if err != nil {
+		return FDInfo{}, err
+	}
+	return ParseFDInfo(string(b))
+}
+
+func ParseFDInfo(s string) (FDInfo, error) {
+	var info FDInfo
+	haveFlags := false
+	for line := range strings.Lines(s) {
+		key, val, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		val = strings.TrimSpace(val)
+		switch key {
+		case "pos":
+			info.Pos, _ = strconv.ParseInt(val, 10, 64)
+		case "flags":
+			flags, err := strconv.ParseUint(val, 8, 64) // fdinfo prints flags in octal
+			if err != nil {
+				return FDInfo{}, fmt.Errorf("fdinfo flags %q: %w", val, err)
+			}
+			info.Flags, haveFlags = flags, true
+		}
+	}
+	if !haveFlags {
+		return FDInfo{}, fmt.Errorf("fdinfo has no flags line")
+	}
+	return info, nil
+}
