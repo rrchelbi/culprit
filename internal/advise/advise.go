@@ -229,3 +229,21 @@ func (e env) adviseDocker(a *Advice, id string) {
 		a.Notes = append(a.Notes, "Restart policy always: it comes back when Docker restarts; docker update --restart=no "+name+" prevents that.")
 	}
 }
+
+// Reclaim frees a deleted file's space without stopping anything: all
+// descriptors share one inode, so truncating it through any of them empties
+// it for every holder.
+func Reclaim(holder scan.Process, fd int) Advice {
+	return systemEnv().reclaim(holder, fd)
+}
+
+func (e env) reclaim(holder scan.Process, fd int) Advice {
+	return Advice{
+		Origin: "free its space now",
+		PIDs:   []int{holder.PID},
+		Commands: []string{fmt.Sprintf("%struncate -s 0 /proc/%d/fd/%d",
+			e.sudoUnlessOwner([]Writer{{Process: holder}}), holder.PID, fd)},
+		Notes: []string{"Its space would otherwise come back only once every process closes it. " +
+			"What the file held is lost."},
+	}
+}
