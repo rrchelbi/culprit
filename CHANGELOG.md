@@ -2,7 +2,7 @@
 
 Each release's section here becomes its GitHub release notes.
 
-## [Unreleased]
+## [v0.2.1] - 2026-12-15
 
 ### Fixed
 
