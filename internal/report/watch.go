@@ -23,8 +23,9 @@ type Watch struct {
 	Writers     []WatchedWriter `json:"writers"`
 	Advice      []advise.Advice `json:"advice"`
 	// Unidentified writers exited before culprit could see who they were.
-	Unidentified int  `json:"unidentified"`
-	Overflowed   bool `json:"overflowed"`
+	Unidentified      int                      `json:"unidentified"`
+	UnidentifiedFiles []watch.UnidentifiedFile `json:"unidentified_files"`
+	Overflowed        bool                     `json:"overflowed"`
 }
 
 // BuildWatch watches path for writers until ctx ends or for duration, if not
@@ -44,7 +45,8 @@ func BuildWatch(ctx context.Context, path string, duration time.Duration, hooks 
 	}
 
 	w := Watch{Path: abs, IsDir: isDir, Seconds: res.Seconds, Interrupted: ctx.Err() != nil,
-		Writers: []WatchedWriter{}, Unidentified: res.Unidentified, Overflowed: res.Overflowed}
+		Writers: []WatchedWriter{}, Unidentified: res.Unidentified, UnidentifiedFiles: res.UnidentifiedFiles,
+		Overflowed: res.Overflowed}
 	var writers []advise.Writer
 	for _, wr := range res.Writers {
 		_, err := proc.ReadStatus(wr.Process.PID)

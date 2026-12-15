@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 	"unsafe"
@@ -39,11 +40,26 @@ type Result struct {
 	Writers []Writer `json:"writers"`
 	Seconds float64  `json:"seconds"`
 	// Unidentified counts writers that exited before they could be looked
-	// at, which only happens to those that opened the file before the
-	// watch began.
+	// at. A writer that opened the file waits to be identified, so these
+	// inherited it already open, from a parent such as the shell that runs
+	// `date >> file`, or opened it before the watch began.
 	Unidentified int `json:"unidentified"`
+	// UnidentifiedFiles says, for each file they wrote to, who opened it
+	// during the watch: the likely parents of those writers.
+	UnidentifiedFiles []UnidentifiedFile `json:"unidentified_files"`
 	// Overflowed means the kernel dropped events, so writers may be missing.
 	Overflowed bool `json:"overflowed"`
+}
+
+type UnidentifiedFile struct {
+	File     string   `json:"file"`
+	Writers  int      `json:"writers"`
+	OpenedBy []Opener `json:"opened_by"`
+}
+
+type Opener struct {
+	Process scan.Process  `json:"process"`
+	Origin  origin.Origin `json:"origin"`
 }
 
 // Hooks let a caller show progress while a watch runs; either may be nil.
@@ -80,7 +96,8 @@ func Watch(ctx context.Context, path string, duration time.Duration, hooks Hooks
 		ctx, cancel = context.WithTimeout(ctx, duration)
 		defer cancel()
 	}
-	w := &watcher{fd: fd, self: os.Getpid(), procs: map[int]*seen{}, onWriter: hooks.Writer}
+	w := newWatcher(fd)
+	w.onWriter = hooks.Writer
 	start := time.Now()
 	err = w.loop(ctx)
 	w.handlers.Wait()
@@ -123,6 +140,11 @@ func markOne(fd int, path string, mask uint64) error {
 	return nil
 }
 
+func newWatcher(fd int) *watcher {
+	return &watcher{fd: fd, self: os.Getpid(), procs: map[int]*seen{},
+		openers: map[string][]int{}, missed: map[string]int{}}
+}
+
 type watcher struct {
 	fd       int
 	self     int
@@ -134,6 +156,10 @@ type watcher struct {
 	order        []int
 	unidentified int
 	overflowed   bool
+	// openers and missed hold, per file, the PIDs identified opening it and
+	// the number of writers that could not be.
+	openers map[string][]int
+	missed  map[string]int
 }
 
 // seen is a process identified once, when it first opens or modifies a file.
@@ -142,6 +168,7 @@ type seen struct {
 	ok     bool
 	writer Writer
 	wrote  bool
+	missed []string
 }
 
 func (w *watcher) loop(ctx context.Context) error {
@@ -225,17 +252,24 @@ func (w *watcher) handle(meta unix.FanotifyEventMetadata, at time.Time) {
 		}
 		s.ok, s.writer = true, Writer{Process: p, Origin: o, Files: []string{}}
 	})
-	if meta.Mask&unix.FAN_MODIFY == 0 {
-		return
-	}
 
 	file, _ := os.Readlink("/proc/self/fd/" + strconv.Itoa(int(meta.Fd)))
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if meta.Mask&unix.FAN_OPEN_PERM != 0 && s.ok && !slices.Contains(w.openers[file], pid) {
+		w.openers[file] = append(w.openers[file], pid)
+	}
+	if meta.Mask&unix.FAN_MODIFY == 0 {
+		return
+	}
 	if !s.ok {
 		if !s.wrote {
 			s.wrote = true
 			w.unidentified++
+		}
+		if !slices.Contains(s.missed, file) {
+			s.missed = append(s.missed, file)
+			w.missed[file]++
 		}
 		return
 	}
@@ -268,5 +302,16 @@ func (w *watcher) result(took time.Duration) Result {
 		r.Writers = append(r.Writers, wr)
 	}
 	slices.SortStableFunc(r.Writers, func(a, b Writer) int { return a.First.Compare(b.First) })
+
+	r.UnidentifiedFiles = []UnidentifiedFile{}
+	for file, n := range w.missed {
+		u := UnidentifiedFile{File: file, Writers: n, OpenedBy: []Opener{}}
+		for _, pid := range w.openers[file] {
+			wr := w.procs[pid].writer
+			u.OpenedBy = append(u.OpenedBy, Opener{Process: wr.Process, Origin: wr.Origin})
+		}
+		r.UnidentifiedFiles = append(r.UnidentifiedFiles, u)
+	}
+	slices.SortFunc(r.UnidentifiedFiles, func(a, b UnidentifiedFile) int { return strings.Compare(a.File, b.File) })
 	return r
 }
