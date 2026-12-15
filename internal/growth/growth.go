@@ -86,12 +86,7 @@ func Measure(ctx context.Context, path string, duration, interval time.Duration,
 	if err := unix.Fstatfs(fd, &fs); err != nil {
 		return Result{}, fmt.Errorf("statfs %s: %w", path, err)
 	}
-	blockSize := uint64(fs.Frsize)
-	if blockSize == 0 {
-		blockSize = uint64(fs.Bsize)
-	}
-
-	r := summarize(samples, fs.Bavail*blockSize)
+	r := summarize(samples, available(fs))
 	r.Interrupted = interrupted
 	r.ActiveWriters = moved(startPos, offsets(writers))
 	return r, nil
@@ -152,4 +147,33 @@ func moved(before, after map[Descriptor]int64) []Descriptor {
 	}
 	slices.SortFunc(active, func(a, b Descriptor) int { return cmp.Or(a.PID-b.PID, a.FD-b.FD) })
 	return active
+}
+
+// Between measures a file that no process holds open, from its size when it
+// was first seen and its size now. Without a descriptor it can only be looked
+// up by name, so a file rotated meanwhile (another inode under the same name)
+// is an error.
+func Between(path string, ino uint64, startSize int64, since time.Time) (Result, error) {
+	var st unix.Stat_t
+	if err := unix.Stat(path, &st); err != nil {
+		return Result{}, &os.PathError{Op: "stat", Path: path, Err: err}
+	}
+	if st.Ino != ino {
+		return Result{}, fmt.Errorf("%s was replaced while sampled", path)
+	}
+	var fs unix.Statfs_t
+	if err := unix.Statfs(path, &fs); err != nil {
+		return Result{}, fmt.Errorf("statfs %s: %w", path, err)
+	}
+	r := summarize([]sample{{since, startSize}, {time.Now(), st.Size}}, available(fs))
+	r.ActiveWriters = []Descriptor{}
+	return r, nil
+}
+
+func available(fs unix.Statfs_t) uint64 {
+	blockSize := uint64(fs.Frsize)
+	if blockSize == 0 {
+		blockSize = uint64(fs.Bsize)
+	}
+	return fs.Bavail * blockSize
 }

@@ -196,3 +196,129 @@ func TestCronJob(t *testing.T) {
 	entryFor(t, r, origin.KindCron)
 	adviceWith(t, r, "crontab -e", "culprit-offender")
 }
+
+func TestDeletedLog(t *testing.T) {
+	dir := t.TempDir()
+	log := filepath.Join(dir, "offender.log")
+	cmd := startBackground(t, "deleter.sh", log)
+	waitUntilHeldDeleted(t, cmd.Process.Pid, 3, 5*time.Second)
+
+	var stdout, stderr bytes.Buffer
+	if ec := run(context.Background(), []string{"--deleted", "--json", "--sample", "1s", dir}, &stdout, &stderr); ec != ExitFound {
+		t.Fatalf("exit %d: %s", ec, stderr.String())
+	}
+	var d report.Deleted
+	if err := json.Unmarshal(stdout.Bytes(), &d); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Files) != 1 || d.Files[0].Target.Path != log {
+		t.Fatalf("files = %+v, want only %s", d.Files, log)
+	}
+	r := d.Files[0]
+	if r.Growth == nil || r.Growth.BytesPerSecond <= 0 {
+		t.Errorf("growth = %+v, want the deleted file to grow", r.Growth)
+	}
+	want := "truncate -s 0 /proc/" + strconv.Itoa(cmd.Process.Pid) + "/fd/3"
+	if r.Reclaim == nil || !slices.Equal(r.Reclaim.Commands, []string{want}) {
+		t.Errorf("reclaim = %+v, want %q", r.Reclaim, want)
+	}
+}
+
+func waitUntilHeldDeleted(t *testing.T, pid, fd int, within time.Duration) {
+	t.Helper()
+	link := filepath.Join("/proc", strconv.Itoa(pid), "fd", strconv.Itoa(fd))
+	for deadline := time.Now().Add(within); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		if target, err := os.Readlink(link); err == nil && strings.HasSuffix(target, " (deleted)") {
+			return
+		}
+	}
+	t.Fatalf("PID %d did not hold a deleted file on fd %d within %s", pid, fd, within)
+}
+
+func TestDirectoryOfWriters(t *testing.T) {
+	dir := t.TempDir()
+	steady := filepath.Join(dir, "steady.log")
+	reopened := filepath.Join(dir, "logs", "reopen.log")
+	if err := os.MkdirAll(filepath.Dir(reopened), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := startBackground(t, "steady.sh", steady)
+	startBackground(t, "reopen.sh", reopened)
+	waitUntilWritten(t, steady, 5*time.Second)
+	waitUntilWritten(t, reopened, 5*time.Second)
+
+	var stdout, stderr bytes.Buffer
+	if ec := run(context.Background(), []string{"--json", "--sample", "1s", dir}, &stdout, &stderr); ec != ExitFound {
+		t.Fatalf("exit %d: %s", ec, stderr.String())
+	}
+	var d report.Directory
+	if err := json.Unmarshal(stdout.Bytes(), &d); err != nil {
+		t.Fatal(err)
+	}
+	byPath := map[string]report.Report{}
+	for _, r := range d.Files {
+		byPath[r.Target.Path] = r
+	}
+	if r, ok := byPath[steady]; !ok || len(r.Entries) == 0 || r.Entries[0].Process.PID != cmd.Process.Pid {
+		t.Errorf("steady.sh's log: %+v", r)
+	}
+	if r, ok := byPath[reopened]; !ok || len(r.Entries) != 0 || r.Growth == nil || r.Growth.BytesPerSecond <= 0 {
+		t.Errorf("reopen.sh's log should grow with no holder: %+v", r)
+	}
+}
+
+func TestMappedWriter(t *testing.T) {
+	log := logFile(t)
+	cmd := startBackground(t, "mapper.py", log)
+
+	var mapped *report.Entry
+	for deadline := time.Now().Add(5 * time.Second); mapped == nil && time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		r := culprit(t, "-w", log)
+		if i := slices.IndexFunc(r.Entries, func(e report.Entry) bool {
+			return e.Process.PID == cmd.Process.Pid && e.Mapped != nil
+		}); i >= 0 {
+			mapped = &r.Entries[i]
+			if !slices.ContainsFunc(r.Advice, func(a advise.Advice) bool { return slices.Contains(a.PIDs, cmd.Process.Pid) }) {
+				t.Errorf("no advice stops mapper.py: %+v", r.Advice)
+			}
+		}
+	}
+	if mapped == nil {
+		t.Fatalf("mapper.py (PID %d) not found mapping %s", cmd.Process.Pid, log)
+	}
+	if !mapped.Mapped.Writable || mapped.Mapped.Bytes != 1<<20 {
+		t.Errorf("mapped = %+v, want 1 MiB shared and writable", mapped.Mapped)
+	}
+}
+
+// Needs root, for fanotify; CI runs it with sudo through task test:root.
+func TestWatchShortLivedWriter(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root")
+	}
+	log := logFile(t)
+	cmd := startBackground(t, "flicker.sh", log)
+
+	var stdout, stderr bytes.Buffer
+	ec := run(context.Background(), []string{"--watch", "--json", "--sample", "2s", log}, &stdout, &stderr)
+	if ec != ExitFound {
+		t.Fatalf("exit %d: %s", ec, stderr.String())
+	}
+	var w report.Watch
+	if err := json.Unmarshal(stdout.Bytes(), &w); err != nil {
+		t.Fatal(err)
+	}
+	// Each date runs in a fresh child of flicker.sh, so the writers differ
+	// but all share it as their parent.
+	if len(w.Writers) < 3 {
+		t.Fatalf("caught %d writers in 2s, want one per line: %+v", len(w.Writers), w.Writers)
+	}
+	for _, wr := range w.Writers {
+		if wr.Process.PPID != cmd.Process.Pid || !slices.Equal(wr.Files, []string{log}) {
+			t.Errorf("writer = %+v, want a child of flicker.sh (PID %d)", wr, cmd.Process.Pid)
+		}
+	}
+	if !slices.ContainsFunc(w.Writers, func(wr report.WatchedWriter) bool { return wr.Exited }) {
+		t.Error("no writer is reported as exited")
+	}
+}

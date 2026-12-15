@@ -60,6 +60,15 @@ tasks:
     cmds:
       - go test -race -count=1 -tags integration ./...
 
+  test:root:
+    desc: Run the tests that need root (--watch), with sudo
+    cmds:
+      - go test -c -race -o bin/watch.test ./internal/watch
+      - go test -c -race -tags integration -o bin/culprit.test ./cmd/culprit
+      - sudo bin/watch.test -test.count=1 -test.run Watch
+      # From the package directory, where the tests find offenders/.
+      - cd cmd/culprit && sudo ../../bin/culprit.test -test.count=1 -test.run Watch
+
   cover:
     desc: Write a coverage report to bin/coverage.html
     cmds:

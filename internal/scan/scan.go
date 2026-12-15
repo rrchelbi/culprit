@@ -21,6 +21,12 @@ type Target struct {
 	Path string `json:"path"`
 	Dev  uint64 `json:"dev"`
 	Ino  uint64 `json:"inode"`
+	Size int64  `json:"size"`
+	// DiskUsage counts allocated blocks, which can differ from Size for
+	// sparse or preallocated files.
+	DiskUsage int64 `json:"disk_usage"`
+	// Deleted means the file has no name left; Path is the name it had.
+	Deleted bool `json:"deleted,omitempty"`
 }
 
 type Mode string
@@ -59,6 +65,11 @@ func (p Process) Command() string {
 type Match struct {
 	Process Process  `json:"process"`
 	Handles []Handle `json:"handles"`
+	Mapped  *Mapped  `json:"mapped,omitempty"`
+}
+
+func (m Match) Writes() bool {
+	return m.Mapped != nil && m.Mapped.Writable || slices.ContainsFunc(m.Handles, func(h Handle) bool { return h.Mode.Writes() })
 }
 
 type Result struct {
@@ -85,7 +96,11 @@ func Stat(path string) (Target, error) {
 	if err != nil {
 		abs = path
 	}
-	return Target{Path: abs, Dev: st.Dev, Ino: st.Ino}, nil
+	return targetOf(abs, st), nil
+}
+
+func targetOf(path string, st *syscall.Stat_t) Target {
+	return Target{Path: path, Dev: st.Dev, Ino: st.Ino, Size: st.Size, DiskUsage: st.Blocks * 512}
 }
 
 func Scan(path string, opts Options) (Result, error) {
@@ -93,66 +108,101 @@ func Scan(path string, opts Options) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	key := fileKey{t.Dev, t.Ino}
+	found, denied, err := collect(opts, func(_ int, f descriptor) bool { return f.key() == key })
+	if err != nil {
+		return Result{}, err
+	}
+	if err := addMappings(found, map[fileKey]Target{key: t}, opts); err != nil {
+		return Result{}, err
+	}
+	matches := found[key]
+	if matches == nil {
+		matches = []Match{}
+	}
+	return Result{Target: t, Matches: matches, Denied: denied}, nil
+}
+
+type fileKey struct{ dev, ino uint64 }
+
+type descriptor struct {
+	fd int
+	st syscall.Stat_t
+}
+
+func (f descriptor) key() fileKey { return fileKey{f.st.Dev, f.st.Ino} }
+
+// collect walks every process's descriptors, keeps those accepted by keep,
+// and groups them by the file they point at, then by process.
+func collect(opts Options, keep func(pid int, f descriptor) bool) (found map[fileKey][]Match, denied int, err error) {
 	pids, err := proc.PIDs()
 	if err != nil {
-		return Result{}, fmt.Errorf("list processes: %w", err)
+		return nil, 0, fmt.Errorf("list processes: %w", err)
 	}
-
-	res := Result{Target: t, Matches: []Match{}}
+	found = map[fileKey][]Match{}
 	userNames := map[int]string{}
 	for _, pid := range pids {
-		handles, err := handlesOn(pid, t, opts)
+		files, err := descriptorsOf(pid)
 		switch {
 		case errors.Is(err, fs.ErrPermission):
 			if !isKernelThreadOrZombie(pid) {
-				res.Denied++
+				denied++
 			}
 			continue
-		case err != nil, len(handles) == 0:
+		case err != nil:
 			continue
 		}
-		proc, err := readProcess(pid, userNames)
+
+		handles := map[fileKey][]Handle{}
+		for _, f := range files {
+			if !keep(pid, f) {
+				continue
+			}
+			h, err := readHandle(pid, f.fd)
+			if err != nil || opts.WritersOnly && !h.Mode.Writes() {
+				continue
+			}
+			handles[f.key()] = append(handles[f.key()], h)
+		}
+		if len(handles) == 0 {
+			continue
+		}
+		p, err := readProcess(pid, userNames)
 		if err != nil {
 			continue
 		}
-		res.Matches = append(res.Matches, Match{Process: proc, Handles: handles})
+		for k, hs := range handles {
+			slices.SortFunc(hs, func(a, b Handle) int { return a.FD - b.FD })
+			found[k] = append(found[k], Match{Process: p, Handles: hs})
+		}
 	}
-	slices.SortFunc(res.Matches, func(a, b Match) int { return a.Process.PID - b.Process.PID })
-	return res, nil
+	for _, ms := range found {
+		slices.SortFunc(ms, func(a, b Match) int { return a.Process.PID - b.Process.PID })
+	}
+	return found, denied, nil
 }
 
-func handlesOn(pid int, t Target, opts Options) ([]Handle, error) {
+func descriptorsOf(pid int) ([]descriptor, error) {
 	dir := proc.Path(pid, "fd")
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
 	}
-	var hs []Handle
+	descs := make([]descriptor, 0, len(entries))
 	for _, e := range entries {
 		fd, err := strconv.Atoi(e.Name())
 		if err != nil {
 			continue
 		}
 		// Stat follows the fd link to the open file itself, even when the
-		// name in the link is stale.
-		var st syscall.Stat_t
-		if err := syscall.Stat(filepath.Join(dir, e.Name()), &st); err != nil {
+		// name in the link is stale or gone.
+		f := descriptor{fd: fd}
+		if err := syscall.Stat(filepath.Join(dir, e.Name()), &f.st); err != nil {
 			continue
 		}
-		if st.Dev != t.Dev || st.Ino != t.Ino {
-			continue
-		}
-		h, err := readHandle(pid, fd)
-		if err != nil {
-			continue
-		}
-		if opts.WritersOnly && !h.Mode.Writes() {
-			continue
-		}
-		hs = append(hs, h)
+		descs = append(descs, f)
 	}
-	slices.SortFunc(hs, func(a, b Handle) int { return a.FD - b.FD })
-	return hs, nil
+	return descs, nil
 }
 
 // Kernel threads and zombies always deny access to their descriptors, but

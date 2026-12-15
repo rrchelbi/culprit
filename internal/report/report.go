@@ -3,14 +3,21 @@
 package report
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/rrchelbi/culprit/internal/advise"
 	"github.com/rrchelbi/culprit/internal/growth"
 	"github.com/rrchelbi/culprit/internal/origin"
+	"github.com/rrchelbi/culprit/internal/proc"
 	"github.com/rrchelbi/culprit/internal/scan"
 )
 
@@ -25,6 +32,14 @@ type Report struct {
 	Denied  int             `json:"denied"`
 	Growth  *growth.Result  `json:"growth,omitempty"`
 	Advice  []advise.Advice `json:"advice"`
+	// Reclaim frees a deleted file's space without stopping its holders.
+	Reclaim *advise.Advice `json:"reclaim,omitempty"`
+}
+
+type Deleted struct {
+	Files     []Report `json:"files"`
+	DiskUsage int64    `json:"disk_usage"`
+	Denied    int      `json:"denied"`
 }
 
 type Options struct {
@@ -35,11 +50,10 @@ type Options struct {
 
 const sampleInterval = 250 * time.Millisecond
 
+// DirectoryError tells the caller to use BuildDirectory instead.
 type DirectoryError struct{ Path string }
 
-func (e DirectoryError) Error() string {
-	return e.Path + " is a directory; directory mode is not supported yet"
-}
+func (e DirectoryError) Error() string { return e.Path + " is a directory" }
 
 // Build fails only when the file cannot be examined at all. Processes that
 // exit during the investigation are left out.
@@ -54,7 +68,157 @@ func Build(ctx context.Context, path string, opts Options) (Report, error) {
 	if err != nil {
 		return Report{}, err
 	}
+	r, writers := assemble(res)
+	if opts.Sample > 0 {
+		g, err := growth.Measure(ctx, res.Target.Path, opts.Sample, sampleInterval, writers)
+		if err != nil {
+			return Report{}, fmt.Errorf("measure growth: %w", err)
+		}
+		r.Growth = &g
+	}
+	return r, nil
+}
 
+// BuildDeleted reports every deleted file still held open, or with under set,
+// those that used to be under that directory. All files are sampled at once.
+func BuildDeleted(ctx context.Context, under string, opts Options) (Deleted, error) {
+	res, err := scan.Deleted(scan.Options{WritersOnly: opts.WritersOnly})
+	if err != nil {
+		return Deleted{}, err
+	}
+	if under != "" {
+		if under, err = filepath.Abs(under); err != nil {
+			return Deleted{}, err
+		}
+	}
+
+	d := Deleted{Files: []Report{}, Denied: res.Denied}
+	var jobs []sampleJob
+	for _, f := range res.Files {
+		if under != "" && !isUnder(f.Target.Path, under) {
+			continue
+		}
+		r, writers := assemble(f)
+		if len(r.Entries) == 0 {
+			continue
+		}
+		r.Denied = 0
+		holder, fd, held := reclaimVia(r.Entries)
+		if mappers := mappersOf(r.Entries); len(mappers) > 0 {
+			r.Reclaim = new(advise.NoReclaim(mappers))
+		} else if held {
+			r.Reclaim = new(advise.Reclaim(holder, fd))
+		}
+		if held {
+			jobs = append(jobs, sampleJob{len(d.Files), proc.Path(holder.PID, "fd", strconv.Itoa(fd)), writers})
+		}
+		d.Files = append(d.Files, r)
+		d.DiskUsage += f.Target.DiskUsage
+	}
+	if opts.Sample > 0 {
+		sampleAll(ctx, d.Files, jobs, opts.Sample)
+	}
+	return d, nil
+}
+
+func mappersOf(entries []Entry) []int {
+	var pids []int
+	for _, e := range entries {
+		if e.Mapped != nil {
+			pids = append(pids, e.Process.PID)
+		}
+	}
+	return pids
+}
+
+type Directory struct {
+	Path  string   `json:"path"`
+	Files []Report `json:"files"`
+	// Unreadable counts subdirectories that could not be listed.
+	Unreadable int `json:"unreadable_dirs"`
+	Denied     int `json:"denied"`
+}
+
+// BuildDirectory reports every file under dir that a process holds open and,
+// when sampling, the others that grew anyway because their writer opens and
+// closes them each time. Files growing fastest come first.
+func BuildDirectory(ctx context.Context, dir string, opts Options) (Directory, error) {
+	walkedAt := time.Now()
+	res, err := scan.Directory(dir, scan.Options{WritersOnly: opts.WritersOnly})
+	if err != nil {
+		return Directory{}, err
+	}
+	if dir, err = filepath.Abs(dir); err != nil {
+		return Directory{}, err
+	}
+
+	d := Directory{Path: dir, Files: []Report{}, Unreadable: res.Unreadable, Denied: res.Denied}
+	var jobs []sampleJob
+	for _, f := range res.Held {
+		r, writers := assemble(f)
+		if len(r.Entries) == 0 {
+			continue
+		}
+		r.Denied = 0
+		d.Files = append(d.Files, r)
+		jobs = append(jobs, sampleJob{len(d.Files) - 1, f.Target.Path, writers})
+	}
+	if opts.Sample == 0 {
+		return d, nil
+	}
+
+	sampleAll(ctx, d.Files, jobs, opts.Sample)
+	for _, t := range res.Unheld {
+		g, err := growth.Between(t.Path, t.Ino, t.Size, walkedAt)
+		if err != nil || g.BytesPerSecond <= 0 {
+			continue
+		}
+		g.Interrupted = ctx.Err() != nil
+		d.Files = append(d.Files, Report{Target: t, Entries: []Entry{}, Growth: &g, Advice: []advise.Advice{}})
+	}
+	slices.SortStableFunc(d.Files, func(a, b Report) int {
+		return cmp.Or(cmp.Compare(rate(b), rate(a)), cmp.Compare(b.Target.DiskUsage, a.Target.DiskUsage))
+	})
+	return d, nil
+}
+
+func isDirectory(path string) (bool, error) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return false, err
+	}
+	return fi.IsDir(), nil
+}
+
+func rate(r Report) float64 {
+	if r.Growth == nil {
+		return 0
+	}
+	return r.Growth.BytesPerSecond
+}
+
+type sampleJob struct {
+	file    int
+	path    string
+	writers []growth.Descriptor
+}
+
+// sampleAll measures every file at once, so the whole run takes one sampling
+// period. A file whose holders all exit meanwhile cannot be sampled; it is
+// still reported, without growth.
+func sampleAll(ctx context.Context, files []Report, jobs []sampleJob, period time.Duration) {
+	var wg sync.WaitGroup
+	for _, job := range jobs {
+		wg.Go(func() {
+			if g, err := growth.Measure(ctx, job.path, period, sampleInterval, job.writers); err == nil {
+				files[job.file].Growth = &g
+			}
+		})
+	}
+	wg.Wait()
+}
+
+func assemble(res scan.Result) (Report, []growth.Descriptor) {
 	r := Report{Target: res.Target, Entries: []Entry{}, Denied: res.Denied}
 	var descriptors []growth.Descriptor
 	var writers []advise.Writer
@@ -64,25 +228,39 @@ func Build(ctx context.Context, path string, opts Options) (Report, error) {
 			continue
 		}
 		r.Entries = append(r.Entries, Entry{Match: m, Origin: o})
-		writes := false
 		for _, h := range m.Handles {
 			if h.Mode.Writes() {
 				descriptors = append(descriptors, growth.Descriptor{PID: m.Process.PID, FD: h.FD})
-				writes = true
 			}
 		}
-		if writes {
+		if m.Writes() {
 			writers = append(writers, advise.Writer{Process: m.Process, Origin: o})
 		}
 	}
 	r.Advice = advise.For(writers)
+	return r, descriptors
+}
 
-	if opts.Sample > 0 {
-		g, err := growth.Measure(ctx, res.Target.Path, opts.Sample, sampleInterval, descriptors)
-		if err != nil {
-			return Report{}, fmt.Errorf("measure growth: %w", err)
+// reclaimVia prefers a writer's descriptor, which is also the one to sample.
+// With only writers shown, the file may be left with no descriptor at all
+// when its writers map it instead.
+func reclaimVia(entries []Entry) (holder scan.Process, fd int, ok bool) {
+	for _, e := range entries {
+		for _, h := range e.Handles {
+			if h.Mode.Writes() {
+				return e.Process, h.FD, true
+			}
 		}
-		r.Growth = &g
 	}
-	return r, nil
+	for _, e := range entries {
+		if len(e.Handles) > 0 {
+			return e.Process, e.Handles[0].FD, true
+		}
+	}
+	return scan.Process{}, 0, false
+}
+
+func isUnder(path, dir string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, "../")
 }

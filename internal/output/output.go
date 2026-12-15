@@ -16,16 +16,21 @@ import (
 	"github.com/rrchelbi/culprit/internal/scan"
 )
 
-func JSON(w io.Writer, r report.Report) error {
+func JSON(w io.Writer, v any) error {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
-	return enc.Encode(r)
+	return enc.Encode(v)
 }
 
 func Text(w io.Writer, r report.Report) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	t := r.Target
-	fmt.Fprintf(tw, "%s (device %d:%d, inode %d)\n", t.Path, major(t.Dev), minor(t.Dev), t.Ino)
+	if t.Deleted {
+		fmt.Fprintf(tw, "%s (deleted, %s on disk, device %d:%d, inode %d)\n",
+			controlEscaper.Replace(t.Path), humanBytes(float64(t.DiskUsage)), major(t.Dev), minor(t.Dev), t.Ino)
+	} else {
+		fmt.Fprintf(tw, "%s (device %d:%d, inode %d)\n", t.Path, major(t.Dev), minor(t.Dev), t.Ino)
+	}
 	if len(r.Entries) == 0 {
 		fmt.Fprintln(tw, "No process has it open.")
 	} else {
@@ -39,9 +44,89 @@ func Text(w io.Writer, r report.Report) error {
 		}
 	}
 	if len(r.Advice) > 0 {
-		writeAdvice(tw, r.Advice)
+		fmt.Fprintln(tw)
+		fmt.Fprintln(tw, "To stop it (culprit has not run any of these):")
+		for _, a := range r.Advice {
+			writeAdvice(tw, a)
+		}
+	}
+	if rc := r.Reclaim; rc != nil {
+		fmt.Fprintln(tw)
+		indent := ""
+		if len(rc.Commands) > 0 {
+			fmt.Fprintln(tw, "Or, to free its space now without stopping anything (culprit has not run this either):")
+			indent = "    "
+		}
+		for _, c := range rc.Commands {
+			fmt.Fprintf(tw, "\n    $ %s\n", c)
+		}
+		for _, n := range rc.Notes {
+			fmt.Fprintf(tw, "%s%s\n", indent, n)
+		}
 	}
 	return tw.Flush()
+}
+
+func TextDeleted(w io.Writer, d report.Deleted) error {
+	switch len(d.Files) {
+	case 0:
+		_, err := fmt.Fprintln(w, "No deleted file is held open.")
+		return err
+	case 1:
+		fmt.Fprintf(w, "1 deleted file is still held open, using %s.\n", humanBytes(float64(d.DiskUsage)))
+	default:
+		fmt.Fprintf(w, "%d deleted files are still held open, using %s.\n", len(d.Files), humanBytes(float64(d.DiskUsage)))
+	}
+	return textFiles(w, d.Files)
+}
+
+func TextDirectory(w io.Writer, d report.Directory) error {
+	held := 0
+	for _, r := range d.Files {
+		if len(r.Entries) > 0 {
+			held++
+		}
+	}
+	grownUnheld := len(d.Files) - held
+	switch {
+	case len(d.Files) == 0:
+		fmt.Fprintf(w, "No file under %s is held open", d.Path)
+		if d.Unreadable == 0 {
+			fmt.Fprintln(w, ".")
+		} else {
+			fmt.Fprintln(w, " in the parts culprit could read.")
+		}
+	case grownUnheld == 0:
+		fmt.Fprintf(w, "%s under %s held open, fastest growing first.\n", files(held), d.Path)
+	default:
+		them := "them"
+		if grownUnheld == 1 {
+			them = "it"
+		}
+		fmt.Fprintf(w, "%s under %s held open, and %s grew with no process holding %s. Fastest growing first.\n",
+			files(held), d.Path, files(grownUnheld), them)
+	}
+	if d.Unreadable > 0 {
+		fmt.Fprintf(w, "%d subdirectories could not be read; run as root to see their files.\n", d.Unreadable)
+	}
+	return textFiles(w, d.Files)
+}
+
+func files(n int) string {
+	if n == 1 {
+		return "1 file"
+	}
+	return strconv.Itoa(n) + " files"
+}
+
+func textFiles(w io.Writer, files []report.Report) error {
+	for _, r := range files {
+		fmt.Fprint(w, "\n────────\n\n")
+		if err := Text(w, r); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func writeTable(w io.Writer, r report.Report) {
@@ -61,6 +146,18 @@ func writeTable(w io.Writer, r report.Report) {
 			fmt.Fprintf(w, "%d\t%d\t%s\t%d\t%s\t", p.PID, p.PPID, p.User, h.FD, mode)
 			if r.Growth != nil {
 				fmt.Fprintf(w, "%s\t", writing(*r.Growth, p.PID, h))
+			}
+			fmt.Fprintf(w, "%s\t%s\n", e.Origin, controlEscaper.Replace(p.Command()))
+		}
+		if m := e.Mapped; m != nil {
+			mode, writes := "r", "-"
+			if m.Writable {
+				// Writes through a mapping move no offset, so sampling cannot tell.
+				mode, writes = "rw (shared)", "?"
+			}
+			fmt.Fprintf(w, "%d\t%d\t%s\tmem\t%s\t", p.PID, p.PPID, p.User, mode)
+			if r.Growth != nil {
+				fmt.Fprintf(w, "%s\t", writes)
 			}
 			fmt.Fprintf(w, "%s\t%s\n", e.Origin, controlEscaper.Replace(p.Command()))
 		}
@@ -103,25 +200,21 @@ func writeGrowth(w io.Writer, g growth.Result) {
 	fmt.Fprintln(w)
 }
 
-func writeAdvice(w io.Writer, advice []advise.Advice) {
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "To stop it (culprit has not run any of these):")
-	for _, a := range advice {
-		pids := make([]string, len(a.PIDs))
-		for i, pid := range a.PIDs {
-			pids[i] = strconv.Itoa(pid)
-		}
-		label := "PID"
-		if len(pids) > 1 {
-			label = "PIDs"
-		}
-		fmt.Fprintf(w, "\n  %s, %s %s\n", a.Origin, label, strings.Join(pids, " "))
-		for _, c := range a.Commands {
-			fmt.Fprintf(w, "    $ %s\n", c)
-		}
-		for _, n := range a.Notes {
-			fmt.Fprintf(w, "    %s\n", controlEscaper.Replace(n))
-		}
+func writeAdvice(w io.Writer, a advise.Advice) {
+	pids := make([]string, len(a.PIDs))
+	for i, pid := range a.PIDs {
+		pids[i] = strconv.Itoa(pid)
+	}
+	label := "PID"
+	if len(pids) > 1 {
+		label = "PIDs"
+	}
+	fmt.Fprintf(w, "\n  %s, %s %s\n", a.Origin, label, strings.Join(pids, " "))
+	for _, c := range a.Commands {
+		fmt.Fprintf(w, "    $ %s\n", c)
+	}
+	for _, n := range a.Notes {
+		fmt.Fprintf(w, "    %s\n", controlEscaper.Replace(n))
 	}
 }
 

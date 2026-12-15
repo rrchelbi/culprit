@@ -185,6 +185,14 @@ func TestCronJob(t *testing.T) {
 		[]string{"kill 20"}, "Started by cron as: "+job, "was not found")
 }
 
+func TestCronJobThatExited(t *testing.T) {
+	job := "date >> /tmp/x.log"
+	o := origin.Origin{Kind: origin.KindCron, Scheduler: "cron", JobPID: 20, JobCmdline: []string{"/bin/sh", "-c", job}}
+	own := fakeSystem{commands: map[string]string{"crontab -l": "* * * * * " + job + "\n"}}
+	checkAdvice(t, adviseOne(t, own.env(me), writer(21, me, o)),
+		[]string{"kill 21", "crontab -e"}, "* * * * * "+job)
+}
+
 func TestAtJob(t *testing.T) {
 	o := origin.Origin{Kind: origin.KindCron, Scheduler: "atd", JobPID: 20}
 	checkAdvice(t, adviseOne(t, fakeSystem{}.env(me), writer(20, me, o)),
@@ -213,4 +221,35 @@ func TestSeparateOriginsGetSeparateAdvice(t *testing.T) {
 	if want := []string{"[1 4]", "[2]", "[3]"}; !slices.Equal(got, want) {
 		t.Errorf("groups = %v, want %v", got, want)
 	}
+}
+
+func TestReclaim(t *testing.T) {
+	own := scan.Process{PID: 42, UID: me}
+	if got := (fakeSystem{}).env(me).reclaim(own, 3); !slices.Equal(got.Commands, []string{"truncate -s 0 /proc/42/fd/3"}) {
+		t.Errorf("own process: %q", got.Commands)
+	}
+	root := scan.Process{PID: 7, UID: 0}
+	if got := (fakeSystem{}).env(me).reclaim(root, 5); !slices.Equal(got.Commands, []string{"sudo truncate -s 0 /proc/7/fd/5"}) {
+		t.Errorf("root's process: %q", got.Commands)
+	}
+}
+
+func TestNoReclaim(t *testing.T) {
+	got := NoReclaim([]int{4, 9})
+	if len(got.Commands) != 0 || !slices.Equal(got.PIDs, []int{4, 9}) || len(got.Notes) == 0 {
+		t.Errorf("NoReclaim = %+v", got)
+	}
+}
+
+func TestExitedWritersAreNotKilled(t *testing.T) {
+	o := origin.Origin{Kind: origin.KindManual, Chain: []origin.Ancestor{{PID: 9, Comm: "bash"}}}
+	gone := writer(30, me, o)
+	gone.Exited = true
+	checkAdvice(t, adviseOne(t, fakeSystem{}.env(me), gone, writer(31, me, o)), []string{"kill 31"})
+	checkAdvice(t, adviseOne(t, fakeSystem{}.env(me), gone), []string{}, "started by bash (PID 9)")
+
+	cron := origin.Origin{Kind: origin.KindCron, Scheduler: "atd", JobPID: 20}
+	job := writer(20, me, cron)
+	job.Exited = true
+	checkAdvice(t, adviseOne(t, fakeSystem{}.env(me), job), []string{}, "already exited", "atrm")
 }

@@ -62,10 +62,14 @@ in `mise.toml`; `mise install` gets them.
 ## Usage
 
 ```
-culprit [flags] <file>
+culprit [flags] <file or dir>
+culprit --deleted [flags] [dir]
+culprit --watch [flags] <file or dir>
 
   -w, --writers             only show descriptors open for writing
       --json                print the result as JSON
+      --deleted             list deleted files still held open, optionally under dir
+      --watch               report processes as they write, until Ctrl-C or for --sample (needs root)
       --sample duration     how long to watch the file grow; 0 to skip (default 3s)
       --completion shell    print a completion script for bash, zsh or fish
   -V, --version             print the version
@@ -98,6 +102,38 @@ culprit only prints the commands to stop a writer. It never runs them.
 **Writing.** Whether each write descriptor actually wrote during sampling, or
 is just held open.
 
+**Memory mappings.** A process can write to a file through a shared memory
+mapping, as databases and journald do, with no descriptor at all. Such a
+process shows as a `mem` row with mode `rw (shared)`, and gets advice like any
+other writer. Its writes move no offset and often leave the size alone, so
+WRITING shows `?` for it. A read-only mapping shows as `r` and is left out by
+`-w`.
+
+**Directories.** `culprit /var/log` does the same for every file under the
+directory that a process holds open, and also lists files that grew while no
+process held them, fastest growing first. Files are matched by device and
+inode, so one reached through a bind mount still counts. A directory with
+more than 100,000 files is refused; pick a narrower one.
+
+**Deleted files.** `df` says the disk is full but `du` can't find what is using
+it: a process still holds a file that was deleted, and its space only comes back
+once the file is closed. `culprit --deleted` lists every such file, largest
+first, with the same origin, growth and advice, plus a `truncate` command that
+frees the space at once without stopping anything. A file some process maps
+into memory gets a warning instead: truncating it would crash that process.
+Give a directory, such as `culprit --deleted /var/log`, to keep only the files
+that were under it. A deleted file that is only mapped, such as a library
+replaced by an upgrade, is left out.
+
+**Watching.** A scan only sees processes that have the file open at that
+moment. A cron job running `date >> file` once a minute holds it for a few
+milliseconds. `sudo culprit --watch /var/log/app.log` instead reports each
+process as it writes, until Ctrl-C (or for `--sample`, if given), then lists
+them all with their origin, whether they are still running and how to stop
+them. For a writer that already exited, the advice names what started it,
+such as its crontab line or parent process. Given a directory, it watches every
+file under it; subdirectories created during the watch are not covered.
+
 **Growth.** How fast the file grew while sampled, and when the filesystem will
 be full at that rate. A file that grows while no process holds it open has a
 writer that opens and closes it on each write, such as `echo >> file`.
@@ -106,7 +142,8 @@ writer that opens and closes it on each write, such as `echo >> file`.
 
 - **Scan.** Walk `/proc/<pid>/fd` and compare each descriptor's device and
   inode with the file's, so hard links, symlinks and bind mounts all match.
-  The access mode comes from `/proc/<pid>/fdinfo`.
+  The access mode comes from `/proc/<pid>/fdinfo`. `/proc/<pid>/maps` adds
+  the processes that map the file into memory.
 - **Origin.** Combine the process's cgroup, which survives reparenting and
   names services and containers, with its parent chain, which shows cron, SSH,
   tmux or a shell. A job whose parent exited is still matched to its SSH login
@@ -114,6 +151,9 @@ writer that opens and closes it on each write, such as `echo >> file`.
 - **Growth.** Sample the size through an `O_PATH` descriptor, which follows
   the inode through renames, and divide the free space from `statfs` by the
   rate. A descriptor whose offset moved is an active writer.
+- **Watch.** fanotify reports each open and each write of the file. Every
+  open waits while culprit reads the process and its origin, so even a
+  writer that exits right away is identified. This needs root.
 - **Advice.** Read `systemctl show`, `docker inspect` and the crontabs to pick
   the right command, and print it.
 
@@ -129,7 +169,9 @@ to write to:
 | `service.sh` | `steady.sh` as a user service with `Restart=always` | a service that comes back when killed |
 | `container.sh` | from a Docker container with `--restart always` | a container |
 | `cron.sh install` | `steady.sh` every minute from your crontab | a cron job (`cron.sh remove` undoes it) |
-| `deleter.sh` | to a log it deleted | a deleted file still filling the disk (not detected yet) |
+| `deleter.sh` | to a log it deleted | a deleted file still filling the disk (`culprit --deleted`) |
+| `flicker.sh` | a line every 200 ms, each from a new `date` process | a writer only `--watch` can catch |
+| `mapper.py` | through a shared memory mapping, like a database | a `mem` row |
 
 ```
 offenders/service.sh /tmp/demo.log
@@ -142,6 +184,7 @@ systemctl --user stop culprit-offender
 ```
 task test               # unit tests, with the race detector
 task test:integration   # also runs the offenders; needs systemd user services and Docker
+task test:root          # the --watch tests, which need root; runs them with sudo
 task lint               # gofmt, go mod tidy, go vet, golangci-lint, shellcheck, actionlint
 task ci                 # lint, tests and build, as CI runs them
 CULPRIT_TEST_CRON=1 go test -tags integration -run Cron ./cmd/culprit   # edits your crontab
@@ -151,8 +194,22 @@ To release, add a section for the version to `CHANGELOG.md`
 (`task release:notes TAG=v0.1.0` previews it), then push a tag such as
 `v0.1.0`. `.github/workflows/release.yml` runs `task ci`, builds the binaries
 with `task dist` and publishes them as a GitHub release with that section as
-its notes. It refuses a tag that has no section. CI (`.github/workflows/ci.yml`) runs `task lint`, `task test` and
-the amd64 and arm64 builds, and the integration tests in a separate job.
+its notes. It refuses a tag that has no section. CI (`.github/workflows/ci.yml`)
+runs `task lint`, `task test` and the amd64 and arm64 builds, and in a
+separate job the integration tests and `task test:root`.
+
+## Contributing
+
+- `main` only holds releases. `develop` collects finished work until the next
+  release.
+- Start each change from `develop` on a branch named for what it changes, such
+  as `feat/directory-mode` or `fix/cron-lookup`, and merge it back into
+  `develop` through a pull request once CI passes.
+- Commit messages follow [Conventional Commits](https://www.conventionalcommits.org):
+  `feat(scan): …`, `fix: …`, `docs: …`, `ci: …`. Add each user-visible change
+  to `[Unreleased]` in `CHANGELOG.md`.
+- To release, rename `[Unreleased]` to the version on `develop`, merge `develop`
+  into `main`, and push a tag such as `v0.2.0` from `main`.
 
 ## License
 
@@ -160,6 +217,4 @@ MIT, see [LICENSE](LICENSE).
 
 ## Not yet
 
-- Deleted files that are still held open, memory-mapped files, and a directory
-  mode such as `culprit /var/log`.
-- `--watch`, using fanotify to catch writers too short-lived for a scan.
+- Watching with eBPF, which would also count the bytes each process writes.

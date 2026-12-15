@@ -2,6 +2,31 @@
 
 Each release's section here becomes its GitHub release notes.
 
+## [Unreleased]
+
+### Added
+
+- `culprit --deleted [dir]` lists deleted files that processes still hold
+  open, the reason `df` reports a full disk that `du` cannot explain. Files
+  come largest first, each with its holders, their origin, its growth and how
+  to stop them, plus a `truncate -s 0 /proc/<pid>/fd/<n>` command that frees
+  the space at once without stopping anything. A directory keeps only the
+  files that were under it.
+- A path that no longer exists now suggests `culprit --deleted`.
+- `culprit <dir>` reports every file under a directory that a process holds
+  open, with the same origin, growth and advice as for a single file, plus the
+  files that grew while no process held them. Fastest growing first.
+- Processes that map the file into memory are found too, as a `mem` row. A
+  shared writable mapping counts as a writer, for `-w` and for the advice. A
+  deleted file that is mapped gets a warning instead of the `truncate`
+  command, which would crash its mappers.
+- `culprit --watch <file or dir>` reports each process as it writes, using
+  fanotify, until Ctrl-C or for `--sample`. It catches writers too short-lived
+  for a scan, such as a cron job running `date >> file`, with their origin, and
+  for those already gone names what started them. Needs root.
+- The origin of a cron job keeps its command line, so its crontab line is
+  found even after it exits.
+
 ## [v0.1.0] - 2026-12-14
 
 First release. A file is filling up your disk: `culprit <file>` tells you who

@@ -39,8 +39,11 @@ type Origin struct {
 	Scheduler   string `json:"scheduler,omitempty"`
 	// JobPID is the process the scheduler started, usually sh -c with the
 	// crontab command as its argument.
-	JobPID int        `json:"job_pid,omitempty"`
-	Chain  []Ancestor `json:"chain"`
+	JobPID int `json:"job_pid,omitempty"`
+	// JobCmdline is kept because a short job is gone by the time the advice
+	// is written.
+	JobCmdline []string   `json:"job_cmdline,omitempty"`
+	Chain      []Ancestor `json:"chain"`
 }
 
 func (o Origin) String() string {
@@ -82,7 +85,11 @@ func Detect(pid int) (Origin, error) {
 	}
 	cg := parseCgroup(string(cgroupFile))
 	self := Ancestor{PID: pid, Comm: st.Comm}
-	return classify(self, cg, ancestors(st.PPID), loginService(cg.unit)), nil
+	o := classify(self, cg, ancestors(st.PPID), loginService(cg.unit))
+	if o.JobPID != 0 {
+		o.JobCmdline, _ = proc.ReadCmdline(o.JobPID)
+	}
+	return o, nil
 }
 
 func ancestors(pid int) []Ancestor {

@@ -23,7 +23,7 @@ func (e env) adviseCron(a *Advice, o origin.Origin, writers []Writer) {
 		return
 	}
 
-	job := e.cronCommand(o.JobPID)
+	job := e.cronCommand(o)
 	owner := writers[0].Process
 	if job == "" {
 		a.Notes = []string{"Started by cron: remove its entry with crontab -e, or from /etc/crontab or /etc/cron.d, so it does not run again."}
@@ -40,12 +40,12 @@ func (e env) adviseCron(a *Advice, o origin.Origin, writers []Writer) {
 }
 
 // cronCommand recovers the crontab command from the job's sh -c arguments.
-func (e env) cronCommand(jobPID int) string {
-	if jobPID == 0 {
-		return ""
+func (e env) cronCommand(o origin.Origin) string {
+	args := o.JobCmdline
+	if len(args) == 0 && o.JobPID != 0 {
+		args, _ = e.cmdline(o.JobPID)
 	}
-	args, err := e.cmdline(jobPID)
-	if err != nil || len(args) == 0 {
+	if len(args) == 0 {
 		return ""
 	}
 	if len(args) >= 3 && args[1] == "-c" && slices.Contains(shells, filepath.Base(args[0])) {

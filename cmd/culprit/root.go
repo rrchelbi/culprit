@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"time"
 
 	"github.com/rrchelbi/culprit/internal/output"
 	"github.com/rrchelbi/culprit/internal/report"
 	"github.com/rrchelbi/culprit/internal/version"
+	"github.com/rrchelbi/culprit/internal/watch"
 	"github.com/spf13/cobra"
 )
 
@@ -57,10 +59,12 @@ func rootCmd() *cobra.Command {
 	var (
 		opts       report.Options
 		asJSON     bool
+		deleted    bool
+		watching   bool
 		completion string
 	)
 	cmd := &cobra.Command{
-		Use:   "culprit [flags] <file>",
+		Use:   "culprit [flags] <file or dir>\n  culprit --deleted [flags] [dir]\n  culprit --watch [flags] <file or dir>",
 		Short: "Find which processes are writing to a file, and how to stop them",
 		Long: `culprit lists the processes that hold a file open, with their user,
 command line and origin: a systemd service, a container, a cron job, an SSH
@@ -70,25 +74,49 @@ It then watches the file for a few seconds (--sample) to measure how fast it
 grows, which writers are active, and when the disk will be full at that rate.
 Ctrl-C ends the sampling early and still prints the report.
 
+Given a directory, it does the same for every file under it that a process
+holds open, plus any that grew while no process held them, fastest growing
+first.
+
 Finally it suggests how to stop each writer: systemctl for a service,
 docker for a container, the crontab line for a cron job, kill otherwise.
 It only prints these commands and never runs them.
 
+With --deleted, it lists instead the deleted files that processes still hold
+open, largest first. Their space is only freed when the last holder closes
+them, which is why df can show a full disk that du cannot explain. Give a
+directory to keep only the files that were under it.
+
+With --watch, it instead reports each process as it writes to the file, or
+to any file under the directory, until Ctrl-C or for --sample if given. This
+catches writers that exit too quickly for a scan, such as a cron job running
+date >> file, along with their origin. It needs root.
+
 Run it as root to see every user's processes.
 
 Exit status: 0 if a process has the file open (with -w, open for writing),
-1 if none has, 2 on an error or wrong usage.`,
+for a directory if any file under it is held open or grew, and with --deleted
+if a deleted file is held open, and with --watch if anything wrote; 1 if not;
+2 on an error or wrong usage.`,
 		Example: `  culprit /var/log/syslog
   culprit -w --sample 10s app.log
   culprit --json --sample 0 app.log | jq '.advice'
-  sudo culprit /var/log/nginx/access.log`,
+  sudo culprit /var/log/nginx/access.log
+  sudo culprit -w /var/log
+  sudo culprit --deleted /var/log
+  sudo culprit --watch --sample 2m /var/log/app.log`,
 
 		Version: version.Get().String(),
 
 		Args: func(cmd *cobra.Command, args []string) error {
 			check := cobra.ExactArgs(1)
-			if completion != "" {
+			switch {
+			case completion != "":
 				check = cobra.NoArgs
+			case deleted && watching:
+				return UsageError{errors.New("--deleted and --watch cannot be used together")}
+			case deleted:
+				check = cobra.MaximumNArgs(1)
 			}
 			if err := check(cmd, args); err != nil {
 				return UsageError{err}
@@ -100,30 +128,23 @@ Exit status: 0 if a process has the file open (with -w, open for writing),
 		SilenceErrors: true,
 
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if completion != "" {
+			switch {
+			case completion != "":
 				return writeCompletion(cmd, completion)
+			case deleted:
+				var under string
+				if len(args) == 1 {
+					under = args[0]
+				}
+				return runDeleted(cmd, under, opts, asJSON)
+			case watching:
+				var limit time.Duration
+				if cmd.Flags().Changed("sample") {
+					limit = opts.Sample
+				}
+				return runWatch(cmd, args[0], limit, asJSON)
 			}
-			r, err := report.Build(cmd.Context(), args[0], opts)
-			if err != nil {
-				return err
-			}
-			if asJSON {
-				err = output.JSON(cmd.OutOrStdout(), r)
-			} else {
-				err = output.Text(cmd.OutOrStdout(), r)
-			}
-			if err != nil {
-				return err
-			}
-			if r.Denied > 0 {
-				fmt.Fprintf(cmd.ErrOrStderr(),
-					"culprit: warning: could not read the open files of %d processes; run as root to see them all\n",
-					r.Denied)
-			}
-			if len(r.Entries) == 0 {
-				return errNothingOpen
-			}
-			return nil
+			return runFile(cmd, args[0], opts, asJSON)
 		},
 	}
 
@@ -133,6 +154,8 @@ Exit status: 0 if a process has the file open (with -w, open for writing),
 	flags := cmd.Flags()
 	flags.BoolVarP(&opts.WritersOnly, "writers", "w", false, "only show descriptors open for writing")
 	flags.BoolVar(&asJSON, "json", false, "print the result as JSON")
+	flags.BoolVar(&deleted, "deleted", false, "list deleted files still held open, optionally only those under a directory")
+	flags.BoolVar(&watching, "watch", false, "report processes as they write, until Ctrl-C or for --sample if given (needs root)")
 	flags.DurationVar(&opts.Sample, "sample", 3*time.Second, "how long to watch the file grow; 0 to skip")
 	flags.StringVar(&completion, "completion", "", "print a completion script for `shell` (bash, zsh or fish)")
 	flags.BoolP("version", "V", false, "print the version")
@@ -142,6 +165,98 @@ Exit status: 0 if a process has the file open (with -w, open for writing),
 		return UsageError{err}
 	})
 	return cmd
+}
+
+func runFile(cmd *cobra.Command, path string, opts report.Options, asJSON bool) error {
+	r, err := report.Build(cmd.Context(), path, opts)
+	if _, isDir := errors.AsType[report.DirectoryError](err); isDir {
+		return runDirectory(cmd, path, opts, asJSON)
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("%w; if it was deleted while still open, culprit --deleted finds it", err)
+	} else if err != nil {
+		return err
+	}
+	if err := render(cmd, asJSON, r, func(w io.Writer) error { return output.Text(w, r) }); err != nil {
+		return err
+	}
+	warnDenied(cmd, r.Denied)
+	if len(r.Entries) == 0 {
+		return errNothingOpen
+	}
+	return nil
+}
+
+func runDirectory(cmd *cobra.Command, dir string, opts report.Options, asJSON bool) error {
+	d, err := report.BuildDirectory(cmd.Context(), dir, opts)
+	if err != nil {
+		return err
+	}
+	if err := render(cmd, asJSON, d, func(w io.Writer) error { return output.TextDirectory(w, d) }); err != nil {
+		return err
+	}
+	warnDenied(cmd, d.Denied)
+	if len(d.Files) == 0 {
+		return errNothingOpen
+	}
+	return nil
+}
+
+func runDeleted(cmd *cobra.Command, under string, opts report.Options, asJSON bool) error {
+	d, err := report.BuildDeleted(cmd.Context(), under, opts)
+	if err != nil {
+		return err
+	}
+	if err := render(cmd, asJSON, d, func(w io.Writer) error { return output.TextDeleted(w, d) }); err != nil {
+		return err
+	}
+	warnDenied(cmd, d.Denied)
+	if len(d.Files) == 0 {
+		return errNothingOpen
+	}
+	return nil
+}
+
+func runWatch(cmd *cobra.Command, path string, limit time.Duration, asJSON bool) error {
+	var hooks watch.Hooks
+	if !asJSON {
+		out := cmd.OutOrStdout()
+		hooks.Started = func() {
+			fmt.Fprintf(cmd.ErrOrStderr(), "culprit: watching %s for writers; Ctrl-C to stop\n", path)
+		}
+		hooks.Writer = func(wr watch.Writer) { _ = output.WatchedLine(out, wr) }
+	}
+	w, err := report.BuildWatch(cmd.Context(), path, limit, hooks)
+	if errors.Is(err, watch.ErrNeedsRoot) {
+		return errors.New("--watch needs root, because fanotify does; run it with sudo")
+	} else if err != nil {
+		return err
+	}
+	if !asJSON && len(w.Writers) > 0 {
+		fmt.Fprintln(cmd.OutOrStdout())
+	}
+	if err := render(cmd, asJSON, w, func(out io.Writer) error { return output.TextWatch(out, w) }); err != nil {
+		return err
+	}
+	if len(w.Writers) == 0 {
+		return errNothingOpen
+	}
+	return nil
+}
+
+func render(cmd *cobra.Command, asJSON bool, v any, text func(io.Writer) error) error {
+	if asJSON {
+		return output.JSON(cmd.OutOrStdout(), v)
+	}
+	return text(cmd.OutOrStdout())
+}
+
+func warnDenied(cmd *cobra.Command, denied int) {
+	if denied > 0 {
+		fmt.Fprintf(cmd.ErrOrStderr(),
+			"culprit: warning: could not read the open files of %d processes; run as root to see them all\n",
+			denied)
+	}
 }
 
 func writeCompletion(cmd *cobra.Command, shell string) error {
