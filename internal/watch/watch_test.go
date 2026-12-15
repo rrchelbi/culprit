@@ -176,14 +176,24 @@ func TestWatchCatchesShortLivedWriter(t *testing.T) {
 			}
 
 			// Depending on the shell, sh writes itself or forks date to do it.
+			// A forked date inherits the file, so it can exit before it is
+			// looked at; then sh must be named as the file's opener.
 			r := <-done
 			sh := writer.Process.Pid
-			i := slices.IndexFunc(r.Writers, func(w Writer) bool { return w.Process.PID == sh || w.Process.PPID == sh })
+			if i := slices.IndexFunc(r.Writers, func(w Writer) bool { return w.Process.PID == sh || w.Process.PPID == sh }); i >= 0 {
+				if w := r.Writers[i]; !slices.Equal(w.Files, []string{log}) || len(w.Origin.Chain) == 0 {
+					t.Errorf("writer = %+v", w)
+				}
+				return
+			}
+			i := slices.IndexFunc(r.UnidentifiedFiles, func(u UnidentifiedFile) bool { return u.File == log })
 			if i < 0 {
 				t.Fatalf("sh -c date (PID %d) or its child not caught: %+v", sh, r)
 			}
-			if w := r.Writers[i]; !slices.Equal(w.Files, []string{log}) || len(w.Origin.Chain) == 0 {
-				t.Errorf("writer = %+v", w)
+			opened := r.UnidentifiedFiles[i].OpenedBy
+			j := slices.IndexFunc(opened, func(o Opener) bool { return o.Process.PID == sh })
+			if j < 0 || len(opened[j].Origin.Chain) == 0 {
+				t.Errorf("unidentified = %+v, want %s opened by sh -c date (PID %d) with its origin", r.UnidentifiedFiles[i], log, sh)
 			}
 		})
 	}
