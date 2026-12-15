@@ -94,7 +94,12 @@ func TestTextWatch(t *testing.T) {
 			Origin:  cron, Files: []string{"/var/log/x.log"}, First: at, Last: at,
 		},
 		Exited: true,
-	}}, Unidentified: 2}
+	}}, Unidentified: 2, UnidentifiedFiles: []watch.UnidentifiedFile{{
+		File: "/var/log/y.log", Writers: 2, OpenedBy: []watch.Opener{{
+			Process: scan.Process{PID: 8, User: "root", Cmdline: []string{"sh", "flicker.sh"}},
+			Origin:  cron,
+		}},
+	}}}
 
 	var buf strings.Builder
 	if err := TextWatch(&buf, r); err != nil {
@@ -104,6 +109,7 @@ func TestTextWatch(t *testing.T) {
 	for _, want := range []string{
 		"1 process wrote to /var/log in 12.0s.",
 		"2 more exited before",
+		"inherited y.log from a process that opened it:\n  PID 8 (root, cron): sh flicker.sh\n",
 		"FILES",
 	} {
 		if !strings.Contains(out, want) {

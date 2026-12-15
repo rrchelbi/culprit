@@ -13,10 +13,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func newWatcher() *watcher {
-	return &watcher{fd: -1, self: os.Getpid(), procs: map[int]*seen{}}
-}
-
 func tempFile(t *testing.T) *os.File {
 	t.Helper()
 	f, err := os.Create(filepath.Join(t.TempDir(), "x.log"))
@@ -40,7 +36,7 @@ func TestHandleRecordsWritersOnly(t *testing.T) {
 	t.Cleanup(func() { child.Process.Kill(); child.Wait() })
 	pid := child.Process.Pid
 
-	w := newWatcher()
+	w := newWatcher(-1)
 	var announced []int
 	w.onWriter = func(wr Writer) { announced = append(announced, wr.Process.PID) }
 	t0 := time.Now()
@@ -80,7 +76,7 @@ func TestHandleKeepsWritersThatExited(t *testing.T) {
 	}
 	pid := child.Process.Pid
 
-	w := newWatcher()
+	w := newWatcher(-1)
 	w.handle(event(unix.FAN_OPEN_PERM, f, pid), time.Now())
 	child.Process.Kill()
 	child.Wait()
@@ -97,12 +93,41 @@ func TestHandleCountsUnidentified(t *testing.T) {
 	if err := child.Run(); err != nil {
 		t.Fatal(err)
 	}
-	w := newWatcher()
+	w := newWatcher(-1)
 	for range 2 {
 		w.handle(event(unix.FAN_MODIFY, f, child.Process.Pid), time.Now())
 	}
 	if r := w.result(0); len(r.Writers) != 0 || r.Unidentified != 1 {
 		t.Errorf("result = %+v, want one unidentified writer", r)
+	}
+}
+
+// In `date >> file`, the shell opens the file and date, which inherits it,
+// writes and exits. Only the open waits, so date can be gone before it is
+// looked at; the shell is reported as the file's opener instead.
+func TestHandleNamesOpenersOfUnidentifiedWrites(t *testing.T) {
+	f := tempFile(t)
+	shell := exec.Command("sleep", "60")
+	if err := shell.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { shell.Process.Kill(); shell.Wait() })
+	date := exec.Command("true")
+	if err := date.Run(); err != nil {
+		t.Fatal(err)
+	}
+
+	w := newWatcher(-1)
+	w.handle(event(unix.FAN_OPEN_PERM, f, shell.Process.Pid), time.Now())
+	w.handle(event(unix.FAN_MODIFY, f, date.Process.Pid), time.Now())
+
+	r := w.result(0)
+	if len(r.Writers) != 0 || r.Unidentified != 1 || len(r.UnidentifiedFiles) != 1 {
+		t.Fatalf("result = %+v, want one unidentified writer", r)
+	}
+	u := r.UnidentifiedFiles[0]
+	if u.File != f.Name() || u.Writers != 1 || len(u.OpenedBy) != 1 || u.OpenedBy[0].Process.PID != shell.Process.Pid {
+		t.Errorf("unidentified = %+v, want 1 writer to %s opened by PID %d", u, f.Name(), shell.Process.Pid)
 	}
 }
 
