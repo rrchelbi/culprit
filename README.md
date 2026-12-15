@@ -153,7 +153,10 @@ writer that opens and closes it on each write, such as `echo >> file`.
   rate. A descriptor whose offset moved is an active writer.
 - **Watch.** fanotify reports each open and each write of the file. Every
   open waits while culprit reads the process and its origin, so even a
-  writer that exits right away is identified. This needs root.
+  writer that exits right away is identified. A write does not wait, so a
+  process that inherits the file already open, like `date` in
+  `date >> file`, can exit before culprit sees it; culprit then names who
+  opened the file, such as the shell. This needs root.
 - **Advice.** Read `systemctl show`, `docker inspect` and the crontabs to pick
   the right command, and print it.
 

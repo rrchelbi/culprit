@@ -2,6 +2,16 @@
 
 Each release's section here becomes its GitHub release notes.
 
+## [v0.2.1] - 2026-12-15
+
+### Fixed
+
+- `--watch` could miss a short-lived writer that inherits the file already
+  open, such as `date` in `date >> file`, and count it only as unidentified.
+  It now also names the processes that opened the file during the watch,
+  such as the shell that ran `date`, in the text output and in
+  `unidentified_files` in the JSON.
+
 ## [v0.2.0] - 2026-12-15
 
 ### Added

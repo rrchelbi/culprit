@@ -22,6 +22,7 @@ import (
 	"github.com/rrchelbi/culprit/internal/advise"
 	"github.com/rrchelbi/culprit/internal/origin"
 	"github.com/rrchelbi/culprit/internal/report"
+	"github.com/rrchelbi/culprit/internal/watch"
 )
 
 func offender(name string) string {
@@ -309,16 +310,28 @@ func TestWatchShortLivedWriter(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Each date runs in a fresh child of flicker.sh, so the writers differ
-	// but all share it as their parent.
-	if len(w.Writers) < 3 {
-		t.Fatalf("caught %d writers in 2s, want one per line: %+v", len(w.Writers), w.Writers)
+	// but all share it as their parent. flicker.sh opens the log and date
+	// inherits it, so on a busy machine date can exit before culprit looks
+	// at it; then flicker.sh must be named as the log's opener.
+	if caught := len(w.Writers) + w.Unidentified; caught < 3 {
+		lines, _ := os.ReadFile(log)
+		t.Fatalf("caught %d writers in %.1fs (unidentified %d, overflowed %t, %d lines in the log by now), want one per line: %+v",
+			caught, w.Seconds, w.Unidentified, w.Overflowed, bytes.Count(lines, []byte("\n")), w.Writers)
 	}
 	for _, wr := range w.Writers {
 		if wr.Process.PPID != cmd.Process.Pid || !slices.Equal(wr.Files, []string{log}) {
 			t.Errorf("writer = %+v, want a child of flicker.sh (PID %d)", wr, cmd.Process.Pid)
 		}
 	}
-	if !slices.ContainsFunc(w.Writers, func(wr report.WatchedWriter) bool { return wr.Exited }) {
+	if len(w.Writers) > 0 && !slices.ContainsFunc(w.Writers, func(wr report.WatchedWriter) bool { return wr.Exited }) {
 		t.Error("no writer is reported as exited")
+	}
+	if w.Unidentified > 0 {
+		openedByFlicker := func(u watch.UnidentifiedFile) bool {
+			return u.File == log && slices.ContainsFunc(u.OpenedBy, func(o watch.Opener) bool { return o.Process.PID == cmd.Process.Pid })
+		}
+		if !slices.ContainsFunc(w.UnidentifiedFiles, openedByFlicker) {
+			t.Errorf("unidentified files = %+v, want %s opened by flicker.sh (PID %d)", w.UnidentifiedFiles, log, cmd.Process.Pid)
+		}
 	}
 }

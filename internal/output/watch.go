@@ -37,6 +37,7 @@ func TextWatch(w io.Writer, r report.Watch) error {
 	}
 	if r.Unidentified > 0 {
 		fmt.Fprintf(tw, "%d more exited before culprit could see who they were.\n", r.Unidentified)
+		writeOpeners(tw, r)
 	}
 	if r.Overflowed {
 		fmt.Fprintln(tw, "The kernel dropped events, so some writers may be missing.")
@@ -71,6 +72,26 @@ func TextWatch(w io.Writer, r report.Watch) error {
 		}
 	}
 	return tw.Flush()
+}
+
+// writeOpeners names who opened the files that unidentified writers wrote
+// to. Such a writer usually inherited the file from one of them, as date
+// does from the shell in `date >> file`.
+func writeOpeners(w io.Writer, r report.Watch) {
+	for _, u := range r.UnidentifiedFiles {
+		if len(u.OpenedBy) == 0 {
+			continue
+		}
+		name := u.File
+		if r.IsDir {
+			name = relativeTo(r.Path, []string{u.File})
+		}
+		fmt.Fprintf(w, "They may have inherited %s from a process that opened it:\n", controlEscaper.Replace(name))
+		for _, o := range u.OpenedBy {
+			p := o.Process
+			fmt.Fprintf(w, "  PID %d (%s, %s): %s\n", p.PID, p.User, o.Origin, controlEscaper.Replace(p.Command()))
+		}
+	}
 }
 
 func relativeTo(dir string, files []string) string {
