@@ -311,7 +311,9 @@ func TestWatchShortLivedWriter(t *testing.T) {
 	// Each date runs in a fresh child of flicker.sh, so the writers differ
 	// but all share it as their parent.
 	if len(w.Writers) < 3 {
-		t.Fatalf("caught %d writers in 2s, want one per line: %+v", len(w.Writers), w.Writers)
+		lines, _ := os.ReadFile(log)
+		t.Fatalf("caught %d writers in %.1fs (unidentified %d, overflowed %t, %d lines in the log by now), want one per line: %+v",
+			len(w.Writers), w.Seconds, w.Unidentified, w.Overflowed, bytes.Count(lines, []byte("\n")), w.Writers)
 	}
 	for _, wr := range w.Writers {
 		if wr.Process.PPID != cmd.Process.Pid || !slices.Equal(wr.Files, []string{log}) {
