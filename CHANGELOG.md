@@ -2,6 +2,16 @@
 
 Each release's section here becomes its GitHub release notes.
 
+## [Unreleased]
+
+### Added
+
+- `sudo culprit --top [path]` finds which files are filling the disk when you
+  don't know where to look. It watches the whole filesystem holding path (`/`
+  by default) for 10s, or for `--sample`, and lists the files that grew,
+  fastest first, with their writers, how soon the disk will be full, and how
+  to stop the writers of the fastest one.
+
 ## [v0.2.1] - 2026-12-15
 
 ### Fixed

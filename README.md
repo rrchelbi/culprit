@@ -65,11 +65,13 @@ in `mise.toml`; `mise install` gets them.
 culprit [flags] <file or dir>
 culprit --deleted [flags] [dir]
 culprit --watch [flags] <file or dir>
+culprit --top [flags] [path]
 
   -w, --writers             only show descriptors open for writing
       --json                print the result as JSON
       --deleted             list deleted files still held open, optionally under dir
       --watch               report processes as they write, until Ctrl-C or for --sample (needs root)
+      --top                 find the files growing fastest on the filesystem holding path, / by default (needs root)
       --sample duration     how long to watch the file grow; 0 to skip (default 3s)
       --completion shell    print a completion script for bash, zsh or fish
   -V, --version             print the version
@@ -134,6 +136,33 @@ them. For a writer that already exited, the advice names what started it,
 such as its crontab line or parent process. Given a directory, it watches every
 file under it; subdirectories created during the watch are not covered.
 
+**Which file.** When the disk is filling up and you don't know which file is
+to blame, `sudo culprit --top` watches the whole filesystem holding `/` (or
+the path given) for 10 seconds, or for `--sample`, and lists the files that
+grew, fastest first:
+
+```
+$ sudo culprit --top /var
+culprit: watching the filesystem holding /var for growing files, for 10s; Ctrl-C to stop early
+Watched the filesystem holding /var (device 259:2) for 10.0s.
+2 files grew, fastest first.
+14 more files were written without growing.
+
+RATE       GREW      SIZE      WRITERS              FILE
+2.1 KiB/s  21.0 KiB  1.3 MiB   10371 sh             /var/log/demo/app.log
+512 B/s    5.0 KiB   88.0 KiB  812 systemd-journal  /var/log/journal/3f2a/system.journal
+
+Disk:  1.7 GiB available, full in about 8 days at 2.6 KiB/s, all these files together
+```
+
+followed by how to stop the writers of the fastest one. Writers that open
+and close the file on each write are seen too. A file written without
+growing, as a database overwrites its pages, is only counted. A writer that
+exits at once can go unidentified, counted as `gone`; `culprit --watch` on
+that file names it. Other filesystems mounted below the path, such as a
+separate `/home` under `/`, are not watched, and writes through a memory
+mapping are not seen.
+
 **Growth.** How fast the file grew while sampled, and when the filesystem will
 be full at that rate. A file that grows while no process holds it open has a
 writer that opens and closes it on each write, such as `echo >> file`.
@@ -157,6 +186,9 @@ writer that opens and closes it on each write, such as `echo >> file`.
   process that inherits the file already open, like `date` in
   `date >> file`, can exit before culprit sees it; culprit then names who
   opened the file, such as the shell. This needs root.
+- **Top.** fanotify reports every write on the filesystem, and each file's
+  size is read when it is written to. Nothing waits for culprit here, since
+  holding up every open on a whole filesystem could hang the machine.
 - **Advice.** Read `systemctl show`, `docker inspect` and the crontabs to pick
   the right command, and print it.
 
