@@ -335,3 +335,33 @@ func TestWatchShortLivedWriter(t *testing.T) {
 		}
 	}
 }
+
+func TestWatchTopFindsSteadyWriter(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root")
+	}
+	log := logFile(t)
+	cmd := startBackground(t, "steady.sh", log)
+	waitUntilWritten(t, log, 5*time.Second)
+
+	var stdout, stderr bytes.Buffer
+	ec := run(context.Background(), []string{"--top", "--json", "--sample", "2s", filepath.Dir(log)}, &stdout, &stderr)
+	if ec != ExitFound {
+		t.Fatalf("exit %d: %s", ec, stderr.String())
+	}
+	var top report.Top
+	if err := json.Unmarshal(stdout.Bytes(), &top); err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(top.Files, func(f watch.GrownFile) bool { return f.Path == log })
+	if i < 0 {
+		t.Fatalf("%s not among the %d files written to", log, len(top.Files))
+	}
+	f := top.Files[i]
+	if f.Grew == 0 || !slices.ContainsFunc(f.Writers, func(w watch.FileWriter) bool { return w.Process.PID == cmd.Process.Pid }) {
+		t.Errorf("file = %+v, want growth written by steady.sh (PID %d)", f, cmd.Process.Pid)
+	}
+	if top.SecondsToFull == nil || top.AvailableBytes == 0 {
+		t.Errorf("disk: available %d, to full %v", top.AvailableBytes, top.SecondsToFull)
+	}
+}
