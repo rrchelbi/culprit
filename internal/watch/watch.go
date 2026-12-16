@@ -172,8 +172,12 @@ type seen struct {
 }
 
 func (w *watcher) loop(ctx context.Context) error {
+	return readEvents(ctx, w.fd, w.dispatch)
+}
+
+func readEvents(ctx context.Context, fd int, handle func(unix.FanotifyEventMetadata)) error {
 	buf := make([]byte, 64*1024)
-	pfd := []unix.PollFd{{Fd: int32(w.fd), Events: unix.POLLIN}}
+	pfd := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
 	for ctx.Err() == nil {
 		n, err := unix.Poll(pfd, 100)
 		if errors.Is(err, unix.EINTR) || n == 0 {
@@ -181,7 +185,7 @@ func (w *watcher) loop(ctx context.Context) error {
 		} else if err != nil {
 			return fmt.Errorf("fanotify: %w", err)
 		}
-		n, err = unix.Read(w.fd, buf)
+		n, err = unix.Read(fd, buf)
 		if errors.Is(err, unix.EAGAIN) || errors.Is(err, unix.EINTR) {
 			continue
 		} else if err != nil {
@@ -193,7 +197,7 @@ func (w *watcher) loop(ctx context.Context) error {
 				return fmt.Errorf("fanotify: malformed event")
 			}
 			off += int(meta.Event_len)
-			w.dispatch(meta)
+			handle(meta)
 		}
 	}
 	return nil
