@@ -128,3 +128,40 @@ func TestTextWatch(t *testing.T) {
 		t.Errorf("WatchedLine = %q, want %q", buf.String(), want)
 	}
 }
+
+func TestTextRotated(t *testing.T) {
+	manual := origin.Origin{Kind: origin.KindManual}
+	old := report.Report{
+		Target: scan.Target{Path: "/var/log/app.log.1"},
+		Entries: []report.Entry{{Match: scan.Match{
+			Process: scan.Process{PID: 7, User: "app", Cmdline: []string{"appd"}},
+			Handles: []scan.Handle{{FD: 3, Mode: scan.ModeWrite, Append: true}},
+		}, Origin: manual}},
+		Advice: []advise.Advice{{Origin: "manual", PIDs: []int{7}, Commands: []string{"kill 7"}}},
+		Rotation: &report.Rotation{Name: "/var/log/app.log", Reopen: []advise.Advice{
+			{Origin: "manual", PIDs: []int{7}, Commands: []string{"kill -HUP 7"}},
+			{Origin: "logrotate", PIDs: []int{}, Commands: []string{}, Notes: []string{"Add copytruncate"}},
+		}},
+	}
+	current := report.Report{Target: scan.Target{Path: "/var/log/app.log"}, Entries: []report.Entry{},
+		Advice: []advise.Advice{}, RotatedAway: []report.Report{old}}
+
+	var buf strings.Builder
+	if err := Text(&buf, current); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	for _, want := range []string{
+		"No process has it open.\n\nIt was rotated, but processes still write to the file that had its name before:\n",
+		"/var/log/app.log.1 (device",
+		"Rotated: /var/log/app.log is another file now, but the writers below still write to this one.",
+		"To make them write to /var/log/app.log instead (culprit has not run any of these):\n\n  manual, PID 7\n    $ kill -HUP 7\n\n  logrotate\n    Add copytruncate\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "To stop it") || strings.Contains(out, "$ kill 7") {
+		t.Errorf("suggests stopping a writer that only needs to reopen its log:\n%s", out)
+	}
+}

@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -333,5 +334,75 @@ func TestWatchShortLivedWriter(t *testing.T) {
 		if !slices.ContainsFunc(w.UnidentifiedFiles, openedByFlicker) {
 			t.Errorf("unidentified files = %+v, want %s opened by flicker.sh (PID %d)", w.UnidentifiedFiles, log, cmd.Process.Pid)
 		}
+	}
+}
+
+func TestWatchTopFindsSteadyWriter(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root")
+	}
+	log := logFile(t)
+	cmd := startBackground(t, "steady.sh", log)
+	waitUntilWritten(t, log, 5*time.Second)
+
+	var stdout, stderr bytes.Buffer
+	ec := run(context.Background(), []string{"--top", "--json", "--sample", "2s", filepath.Dir(log)}, &stdout, &stderr)
+	if ec != ExitFound {
+		t.Fatalf("exit %d: %s", ec, stderr.String())
+	}
+	var top report.Top
+	if err := json.Unmarshal(stdout.Bytes(), &top); err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(top.Files, func(f watch.GrownFile) bool { return f.Path == log })
+	if i < 0 {
+		t.Fatalf("%s not among the %d files written to", log, len(top.Files))
+	}
+	f := top.Files[i]
+	if f.Grew == 0 || !slices.ContainsFunc(f.Writers, func(w watch.FileWriter) bool { return w.Process.PID == cmd.Process.Pid }) {
+		t.Errorf("file = %+v, want growth written by steady.sh (PID %d)", f, cmd.Process.Pid)
+	}
+	if top.SecondsToFull == nil || top.AvailableBytes == 0 {
+		t.Errorf("disk: available %d, to full %v", top.AvailableBytes, top.SecondsToFull)
+	}
+}
+
+func TestRotatedLog(t *testing.T) {
+	log := logFile(t)
+	cmd := startBackground(t, "rotated.sh", log)
+	waitUntilWritten(t, log+".1", 5*time.Second)
+	pid := cmd.Process.Pid
+
+	current := culprit(t, "-w", log)
+	if len(current.Entries) != 0 || len(current.RotatedAway) != 1 {
+		t.Fatalf("report on %s = %+v, want no writer and %s.1 rotated away", log, current, log)
+	}
+	old := current.RotatedAway[0]
+	if old.Target.Path != log+".1" || old.Growth == nil || old.Growth.BytesPerSecond <= 0 {
+		t.Errorf("rotated away = %s, growth %+v", old.Target.Path, old.Growth)
+	}
+	if old.Rotation == nil || old.Rotation.Name != log {
+		t.Fatalf("rotation = %+v, want %s", old.Rotation, log)
+	}
+	// rotated.sh shares the test's origin: on a CI runner, the runner's
+	// service, which is reloaded or restarted rather than sent SIGHUP.
+	own, err := origin.Detect(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopen := report.Report{Advice: old.Rotation.Reopen}
+	if own.Kind == origin.KindService || own.Kind == origin.KindUserService {
+		adviceWith(t, reopen, "systemctl", "")
+	} else {
+		adviceWith(t, reopen, "kill -HUP "+strconv.Itoa(pid), "handles SIGHUP")
+	}
+
+	if err := cmd.Process.Signal(syscall.SIGHUP); err != nil {
+		t.Fatal(err)
+	}
+	waitUntilWritten(t, log, 5*time.Second)
+	r := culprit(t, "-w", log)
+	if !slices.ContainsFunc(r.Entries, func(e report.Entry) bool { return e.Process.PID == pid }) || len(r.RotatedAway) != 0 {
+		t.Errorf("after SIGHUP, report on %s = %+v, want rotated.sh writing to it", log, r)
 	}
 }

@@ -36,7 +36,12 @@ type Status struct {
 	Comm string
 	PPID int
 	UID  int
+	// Caught holds the signals the process handles itself, bit n-1 for
+	// signal n.
+	Caught uint64
 }
+
+func (s Status) Catches(sig unix.Signal) bool { return s.Caught&(1<<(uint(sig)-1)) != 0 }
 
 func ReadStatus(pid int) (Status, error) {
 	b, err := os.ReadFile(Path(pid, "status"))
@@ -72,6 +77,8 @@ func ParseStatus(s string) (Status, error) {
 			}
 			st.UID, err = strconv.Atoi(effectiveUID)
 			haveUid = err == nil
+		case "SigCgt":
+			st.Caught, err = strconv.ParseUint(val, 16, 64)
 		}
 		if err != nil {
 			return Status{}, fmt.Errorf("status %s: %w", key, err)

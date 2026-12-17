@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -240,5 +241,49 @@ func TestBuildDeletedMappedOffersNoTruncate(t *testing.T) {
 	}
 	if r.Growth == nil {
 		t.Error("growth not sampled")
+	}
+}
+
+func TestBuildRotatedLog(t *testing.T) {
+	log := filepath.Join(t.TempDir(), "app.log")
+	writer := exec.Command("sh", "-c", `exec 3>>"$0"; while :; do echo line >&3; sleep 0.05; done`, log)
+	if err := writer.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { writer.Process.Kill(); writer.Wait() })
+	for {
+		if fi, err := os.Stat(log); err == nil && fi.Size() > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := os.Rename(log, log+".1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(log, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	old, err := Build(context.Background(), log+".1", Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if old.Rotation == nil || old.Rotation.Name != log || len(old.Rotation.Reopen) == 0 {
+		t.Errorf("rotation of %s.1 = %+v, want %s with advice", log, old.Rotation, log)
+	}
+
+	current, err := Build(context.Background(), log, Options{Sample: 300 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.Rotation != nil || len(current.RotatedAway) != 1 {
+		t.Fatalf("report = %+v, want %s.1 rotated away", current, log)
+	}
+	away := current.RotatedAway[0]
+	if away.Target.Path != log+".1" || away.Rotation == nil || away.Growth == nil || away.Growth.BytesPerSecond <= 0 {
+		t.Errorf("rotated away = %+v, growth %+v", away.Target, away.Growth)
+	}
+	if !slices.ContainsFunc(away.Entries, func(e Entry) bool { return e.Process.PID == writer.Process.Pid }) {
+		t.Errorf("writer %d missing from %+v", writer.Process.Pid, away.Entries)
 	}
 }

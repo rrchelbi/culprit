@@ -42,6 +42,7 @@ type env struct {
 	readFile func(path string) ([]byte, error)
 	glob     func(pattern string) ([]string, error)
 	cmdline  func(pid int) ([]string, error)
+	status   func(pid int) (proc.Status, error)
 }
 
 const lookupTimeout = 2 * time.Second
@@ -53,6 +54,7 @@ func systemEnv() env {
 		readFile: os.ReadFile,
 		glob:     filepath.Glob,
 		cmdline:  proc.ReadCmdline,
+		status:   proc.ReadStatus,
 	}
 }
 
@@ -70,19 +72,8 @@ func For(writers []Writer) []Advice {
 }
 
 func (e env) adviseAll(writers []Writer) []Advice {
-	var order []string
-	groups := map[string][]Writer{}
-	for _, w := range writers {
-		k := groupKey(w)
-		if _, seen := groups[k]; !seen {
-			order = append(order, k)
-		}
-		groups[k] = append(groups[k], w)
-	}
-
 	advice := []Advice{}
-	for _, k := range order {
-		ws := groups[k]
+	for _, ws := range grouped(writers) {
 		o := ws[0].Origin
 		a := Advice{Origin: o.String(), PIDs: pidsOf(ws)}
 		switch o.Kind {
@@ -102,6 +93,23 @@ func (e env) adviseAll(writers []Writer) []Advice {
 		advice = append(advice, a)
 	}
 	return advice
+}
+
+func grouped(writers []Writer) [][]Writer {
+	var order []string
+	groups := map[string][]Writer{}
+	for _, w := range writers {
+		k := groupKey(w)
+		if _, seen := groups[k]; !seen {
+			order = append(order, k)
+		}
+		groups[k] = append(groups[k], w)
+	}
+	all := make([][]Writer, len(order))
+	for i, k := range order {
+		all[i] = groups[k]
+	}
+	return all
 }
 
 func groupKey(w Writer) string {
@@ -166,8 +174,9 @@ func (e env) sudo() string {
 	return "sudo "
 }
 
-func (e env) adviseService(a *Advice, o origin.Origin, p scan.Process) {
-	var scope []string
+// systemctl gives the command to manage o's unit with, and the scope
+// arguments it needs, as for a user service of another user.
+func (e env) systemctl(o origin.Origin, p scan.Process) (command string, scope []string) {
 	prefix := e.sudo()
 	if o.Kind == origin.KindUserService {
 		scope, prefix = []string{"--user"}, ""
@@ -175,22 +184,25 @@ func (e env) adviseService(a *Advice, o origin.Origin, p scan.Process) {
 			scope, prefix = []string{"--user", "-M", p.User + "@"}, e.sudo()
 		}
 	}
+	return prefix + strings.Join(slices.Concat([]string{"systemctl"}, scope), " "), scope
+}
 
-	props := e.unitProperties(scope, o.Unit)
+func (e env) adviseService(a *Advice, o origin.Origin, p scan.Process) {
+	systemctl, scope := e.systemctl(o, p)
+	props := e.unitProperties(scope, o.Unit, "Restart", "TriggeredBy")
 	units := []string{o.Unit}
 	if timers := strings.Fields(props["TriggeredBy"]); len(timers) > 0 {
 		units = append(timers, o.Unit)
 		a.Notes = append(a.Notes, fmt.Sprintf("Started by %s: stop the timer too, or it will run again.", strings.Join(timers, ", ")))
 	}
-	systemctl := strings.Join(slices.Concat([]string{"systemctl"}, scope), " ")
-	a.Commands = []string{prefix + systemctl + " stop " + strings.Join(units, " ")}
+	a.Commands = []string{systemctl + " stop " + strings.Join(units, " ")}
 	if r := props["Restart"]; r != "" && r != "no" {
 		a.Notes = append(a.Notes, fmt.Sprintf("Restart=%s: killing its processes would only restart them.", r))
 	}
 }
 
-func (e env) unitProperties(scope []string, unit string) map[string]string {
-	args := slices.Concat(scope, []string{"show", "--property=Restart,TriggeredBy", "--", unit})
+func (e env) unitProperties(scope []string, unit string, names ...string) map[string]string {
+	args := slices.Concat(scope, []string{"show", "--property=" + strings.Join(names, ","), "--", unit})
 	out, err := e.run("systemctl", args...)
 	props := map[string]string{}
 	if err != nil {

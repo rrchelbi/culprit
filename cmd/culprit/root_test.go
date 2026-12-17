@@ -59,7 +59,7 @@ func TestRunText(t *testing.T) {
 }
 
 func TestRunUsage(t *testing.T) {
-	for _, args := range [][]string{{}, {"a", "b"}, {"--nope", "a"}, {"--completion", "bash", "a"}, {"--completion", "tcsh"}, {"--watch"}, {"--watch", "--deleted", "a"}} {
+	for _, args := range [][]string{{}, {"a", "b"}, {"--nope", "a"}, {"--completion", "bash", "a"}, {"--completion", "tcsh"}, {"--watch"}, {"--watch", "--deleted", "a"}, {"--top", "a", "b"}, {"--top", "--watch", "a"}, {"--top", "--deleted"}} {
 		var stdout, stderr bytes.Buffer
 		if ec := run(context.Background(), args, &stdout, &stderr); ec != ExitError {
 			t.Errorf("run(%q) = %d, want %d", args, ec, ExitError)
@@ -216,5 +216,18 @@ func TestRunWatchWithoutRoot(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "--watch needs root") || strings.Contains(stderr.String(), "watching") {
 		t.Errorf("stderr:\n%s", stderr.String())
+	}
+}
+
+func TestRunTopWithoutRoot(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("running as root")
+	}
+	var stdout, stderr bytes.Buffer
+	if ec := run(context.Background(), []string{"--top"}, &stdout, &stderr); ec != ExitError {
+		t.Fatalf("exit %d, want %d", ec, ExitError)
+	}
+	if !strings.Contains(stderr.String(), "--top needs root") || strings.Contains(stderr.String(), "watching") {
+		t.Errorf("stderr = %q", stderr.String())
 	}
 }
