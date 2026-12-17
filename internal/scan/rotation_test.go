@@ -78,6 +78,9 @@ func TestRotatedFromDeleted(t *testing.T) {
 	if _, ok := RotatedFrom(old); ok {
 		t.Error("a deleted file whose name holds the same inode counts as rotated")
 	}
+	// Held open, as by its writer, the deleted file keeps its inode, which
+	// the new file could otherwise reuse.
+	openFile(t, path, os.O_WRONLY|os.O_APPEND)
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
