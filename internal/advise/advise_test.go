@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/rrchelbi/culprit/internal/origin"
+	"github.com/rrchelbi/culprit/internal/proc"
 	"github.com/rrchelbi/culprit/internal/scan"
 )
 
@@ -18,6 +19,7 @@ type fakeSystem struct {
 	commands map[string]string
 	files    map[string]string
 	cmdlines map[int][]string
+	statuses map[int]proc.Status
 }
 
 func (f fakeSystem) env(euid int) env {
@@ -50,6 +52,12 @@ func (f fakeSystem) env(euid int) env {
 				return args, nil
 			}
 			return nil, fs.ErrNotExist
+		},
+		status: func(pid int) (proc.Status, error) {
+			if st, ok := f.statuses[pid]; ok {
+				return st, nil
+			}
+			return proc.Status{}, fs.ErrNotExist
 		},
 	}
 }
