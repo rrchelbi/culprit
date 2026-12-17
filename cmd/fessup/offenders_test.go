@@ -1,9 +1,9 @@
 //go:build integration
 
-// These tests start the scripts in offenders/ and check what culprit says
+// These tests start the scripts in offenders/ and check what fessup says
 // about them. They start user services and containers, so they only run
-// with: go test -tags integration ./cmd/culprit
-// The cron test also edits your crontab and needs CULPRIT_TEST_CRON=1.
+// with: go test -tags integration ./cmd/fessup
+// The cron test also edits your crontab and needs FESSUP_TEST_CRON=1.
 package main
 
 import (
@@ -20,10 +20,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rrchelbi/culprit/internal/advise"
-	"github.com/rrchelbi/culprit/internal/origin"
-	"github.com/rrchelbi/culprit/internal/report"
-	"github.com/rrchelbi/culprit/internal/watch"
+	"github.com/rrchelbi/fessup/internal/advise"
+	"github.com/rrchelbi/fessup/internal/origin"
+	"github.com/rrchelbi/fessup/internal/report"
+	"github.com/rrchelbi/fessup/internal/watch"
 )
 
 func offender(name string) string {
@@ -35,7 +35,7 @@ func offender(name string) string {
 }
 
 func uniqueName() string {
-	return "culprit-offender-" + strconv.Itoa(os.Getpid())
+	return "fessup-offender-" + strconv.Itoa(os.Getpid())
 }
 
 func logFile(t *testing.T) string {
@@ -60,7 +60,7 @@ func startBackground(t *testing.T, script, log string) *exec.Cmd {
 func runSetup(t *testing.T, script string, args ...string) {
 	t.Helper()
 	cmd := exec.Command(offender(script), args...)
-	cmd.Env = append(os.Environ(), "CULPRIT_OFFENDER="+uniqueName())
+	cmd.Env = append(os.Environ(), "FESSUP_OFFENDER="+uniqueName())
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Skipf("%s: %v\n%s", script, err, out)
 	}
@@ -76,15 +76,15 @@ func waitUntilWritten(t *testing.T, path string, within time.Duration) {
 	t.Fatalf("nothing was written to %s within %s", path, within)
 }
 
-func culprit(t *testing.T, args ...string) report.Report {
+func fessup(t *testing.T, args ...string) report.Report {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
 	if ec := run(context.Background(), append([]string{"--json", "--sample", "1s"}, args...), &stdout, &stderr); ec != ExitFound && ec != ExitNotFound {
-		t.Fatalf("culprit %v: exit %d: %s", args, ec, stderr.String())
+		t.Fatalf("fessup %v: exit %d: %s", args, ec, stderr.String())
 	}
 	var r report.Report
 	if err := json.Unmarshal(stdout.Bytes(), &r); err != nil {
-		t.Fatalf("culprit output is not JSON: %v", err)
+		t.Fatalf("fessup output is not JSON: %v", err)
 	}
 	return r
 }
@@ -121,7 +121,7 @@ func TestSteadyWriter(t *testing.T) {
 	cmd := startBackground(t, "steady.sh", log)
 	waitUntilWritten(t, log, 5*time.Second)
 
-	r := culprit(t, "-w", log)
+	r := fessup(t, "-w", log)
 	i := slices.IndexFunc(r.Entries, func(e report.Entry) bool { return e.Process.PID == cmd.Process.Pid })
 	if i < 0 {
 		t.Fatalf("steady.sh (PID %d) not found: %+v", cmd.Process.Pid, r.Entries)
@@ -151,7 +151,7 @@ func TestReopeningWriter(t *testing.T) {
 	startBackground(t, "reopen.sh", log)
 	waitUntilWritten(t, log, 5*time.Second)
 
-	if r := culprit(t, log); r.Growth == nil || r.Growth.BytesPerSecond <= 0 {
+	if r := fessup(t, log); r.Growth == nil || r.Growth.BytesPerSecond <= 0 {
 		t.Errorf("growth = %+v, want the file to grow", r.Growth)
 	}
 }
@@ -162,7 +162,7 @@ func TestServiceWithRestartAlways(t *testing.T) {
 	t.Cleanup(func() { exec.Command("systemctl", "--user", "stop", uniqueName()).Run() })
 	waitUntilWritten(t, log, 5*time.Second)
 
-	r := culprit(t, "-w", log)
+	r := fessup(t, "-w", log)
 	if e := entryFor(t, r, origin.KindUserService); e.Origin.Unit != uniqueName()+".service" {
 		t.Errorf("unit = %q", e.Origin.Unit)
 	}
@@ -178,7 +178,7 @@ func TestDockerContainer(t *testing.T) {
 	t.Cleanup(func() { exec.Command("docker", "rm", "-f", uniqueName()).Run() })
 	waitUntilWritten(t, log, 15*time.Second)
 
-	r := culprit(t, "-w", log)
+	r := fessup(t, "-w", log)
 	if e := entryFor(t, r, origin.KindContainer); e.Origin.Runtime != "docker" {
 		t.Errorf("runtime = %q", e.Origin.Runtime)
 	}
@@ -186,17 +186,17 @@ func TestDockerContainer(t *testing.T) {
 }
 
 func TestCronJob(t *testing.T) {
-	if os.Getenv("CULPRIT_TEST_CRON") != "1" {
-		t.Skip("edits your crontab; set CULPRIT_TEST_CRON=1 to run")
+	if os.Getenv("FESSUP_TEST_CRON") != "1" {
+		t.Skip("edits your crontab; set FESSUP_TEST_CRON=1 to run")
 	}
 	log := logFile(t)
 	runSetup(t, "cron.sh", "install", log)
 	t.Cleanup(func() { exec.Command(offender("cron.sh"), "remove").Run() })
 	waitUntilWritten(t, log, 70*time.Second)
 
-	r := culprit(t, "-w", log)
+	r := fessup(t, "-w", log)
 	entryFor(t, r, origin.KindCron)
-	adviceWith(t, r, "crontab -e", "culprit-offender")
+	adviceWith(t, r, "crontab -e", "fessup-offender")
 }
 
 func TestDeletedLog(t *testing.T) {
@@ -275,7 +275,7 @@ func TestMappedWriter(t *testing.T) {
 
 	var mapped *report.Entry
 	for deadline := time.Now().Add(5 * time.Second); mapped == nil && time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
-		r := culprit(t, "-w", log)
+		r := fessup(t, "-w", log)
 		if i := slices.IndexFunc(r.Entries, func(e report.Entry) bool {
 			return e.Process.PID == cmd.Process.Pid && e.Mapped != nil
 		}); i >= 0 {
@@ -312,7 +312,7 @@ func TestWatchShortLivedWriter(t *testing.T) {
 	}
 	// Each date runs in a fresh child of flicker.sh, so the writers differ
 	// but all share it as their parent. flicker.sh opens the log and date
-	// inherits it, so on a busy machine date can exit before culprit looks
+	// inherits it, so on a busy machine date can exit before fessup looks
 	// at it; then flicker.sh must be named as the log's opener.
 	if caught := len(w.Writers) + w.Unidentified; caught < 3 {
 		lines, _ := os.ReadFile(log)
@@ -373,7 +373,7 @@ func TestRotatedLog(t *testing.T) {
 	waitUntilWritten(t, log+".1", 5*time.Second)
 	pid := cmd.Process.Pid
 
-	current := culprit(t, "-w", log)
+	current := fessup(t, "-w", log)
 	if len(current.Entries) != 0 || len(current.RotatedAway) != 1 {
 		t.Fatalf("report on %s = %+v, want no writer and %s.1 rotated away", log, current, log)
 	}
@@ -401,7 +401,7 @@ func TestRotatedLog(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitUntilWritten(t, log, 5*time.Second)
-	r := culprit(t, "-w", log)
+	r := fessup(t, "-w", log)
 	if !slices.ContainsFunc(r.Entries, func(e report.Entry) bool { return e.Process.PID == pid }) || len(r.RotatedAway) != 0 {
 		t.Errorf("after SIGHUP, report on %s = %+v, want rotated.sh writing to it", log, r)
 	}

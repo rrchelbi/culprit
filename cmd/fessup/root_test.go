@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/rrchelbi/culprit/internal/report"
+	"github.com/rrchelbi/fessup/internal/report"
 )
 
 func TestRunJSON(t *testing.T) {
@@ -69,7 +69,7 @@ func TestRunUsage(t *testing.T) {
 
 func TestRunMissingFile(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	if ec := run(context.Background(), []string{"/nonexistent/culprit"}, &stdout, &stderr); ec != ExitError {
+	if ec := run(context.Background(), []string{"/nonexistent/fessup"}, &stdout, &stderr); ec != ExitError {
 		t.Errorf("exit %d, want %d", ec, ExitError)
 	}
 }
@@ -109,7 +109,7 @@ func TestRunNothingOpen(t *testing.T) {
 
 func TestRunVersion(t *testing.T) {
 	for _, flag := range []string{"--version", "-V"} {
-		if out := runOK(t, flag); !strings.HasPrefix(out, "culprit ") {
+		if out := runOK(t, flag); !strings.HasPrefix(out, "fessup ") {
 			t.Errorf("%s printed %q", flag, out)
 		}
 	}
@@ -124,14 +124,14 @@ func TestRunFileNamedLikeACommand(t *testing.T) {
 			t.Fatal(err)
 		}
 		if out := runExpecting(t, ExitNotFound, "--sample", "0", name); !strings.Contains(out, filepath.Join(dir, name)) {
-			t.Errorf("culprit %s did not scan the file:\n%s", name, out)
+			t.Errorf("fessup %s did not scan the file:\n%s", name, out)
 		}
 	}
 }
 
 func TestRunCompletion(t *testing.T) {
 	for _, shell := range []string{"bash", "zsh", "fish"} {
-		if out := runOK(t, "--completion", shell); !strings.Contains(out, "culprit") {
+		if out := runOK(t, "--completion", shell); !strings.Contains(out, "fessup") {
 			t.Errorf("%s completion looks empty:\n%.200s", shell, out)
 		}
 	}
@@ -201,7 +201,7 @@ func TestRunDeletedUsage(t *testing.T) {
 func TestRunMissingFileSuggestsDeleted(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	run(context.Background(), []string{filepath.Join(t.TempDir(), "gone.log")}, &stdout, &stderr)
-	if !strings.Contains(stderr.String(), "culprit --deleted") {
+	if !strings.Contains(stderr.String(), "fessup --deleted") {
 		t.Errorf("stderr = %q", stderr.String())
 	}
 }

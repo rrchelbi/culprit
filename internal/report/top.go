@@ -5,9 +5,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/rrchelbi/culprit/internal/advise"
-	"github.com/rrchelbi/culprit/internal/proc"
-	"github.com/rrchelbi/culprit/internal/watch"
+	"github.com/rrchelbi/fessup/internal/advise"
+	"github.com/rrchelbi/fessup/internal/proc"
+	"github.com/rrchelbi/fessup/internal/watch"
 )
 
 type Top struct {

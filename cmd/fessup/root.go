@@ -8,10 +8,10 @@ import (
 	"io/fs"
 	"time"
 
-	"github.com/rrchelbi/culprit/internal/output"
-	"github.com/rrchelbi/culprit/internal/report"
-	"github.com/rrchelbi/culprit/internal/version"
-	"github.com/rrchelbi/culprit/internal/watch"
+	"github.com/rrchelbi/fessup/internal/output"
+	"github.com/rrchelbi/fessup/internal/report"
+	"github.com/rrchelbi/fessup/internal/version"
+	"github.com/rrchelbi/fessup/internal/watch"
 	"github.com/spf13/cobra"
 )
 
@@ -44,16 +44,16 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) ExitCode 
 	case errors.Is(err, errNothingOpen):
 		return ExitNotFound
 	}
-	fmt.Fprintf(stderr, "culprit: %v\n", err)
+	fmt.Fprintf(stderr, "fessup: %v\n", err)
 	if _, ok := errors.AsType[UsageError](err); ok {
-		fmt.Fprintln(stderr, "Run 'culprit --help' for usage.")
+		fmt.Fprintln(stderr, "Run 'fessup --help' for usage.")
 	}
 	return ExitError
 }
 
 var completionShells = []string{"bash", "zsh", "fish"}
 
-// culprit takes a path and nothing else: subcommands such as "version" would
+// fessup takes a path and nothing else: subcommands such as "version" would
 // shadow files of the same name, so everything else is a flag.
 func rootCmd() *cobra.Command {
 	var (
@@ -65,9 +65,9 @@ func rootCmd() *cobra.Command {
 		completion string
 	)
 	cmd := &cobra.Command{
-		Use:   "culprit [flags] <file or dir>\n  culprit --deleted [flags] [dir]\n  culprit --watch [flags] <file or dir>\n  culprit --top [flags] [path]",
+		Use:   "fessup [flags] <file or dir>\n  fessup --deleted [flags] [dir]\n  fessup --watch [flags] <file or dir>\n  fessup --top [flags] [path]",
 		Short: "Find which processes are writing to a file, and how to stop them",
-		Long: `culprit lists the processes that hold a file open, with their user,
+		Long: `fessup lists the processes that hold a file open, with their user,
 command line and origin: a systemd service, a container, a cron job, an SSH
 login or a manual run. Use -w to keep only those writing to it.
 
@@ -87,7 +87,7 @@ A log rotated away while its writers still write to it, as app.log.1 is
 when logrotate renamed it but the writer never reopened app.log, is flagged
 as rotated. The advice is then how to make the writers reopen the log:
 systemctl reload, kill -HUP, or a restart. Asked about the new, empty log,
-culprit points to the old one.
+fessup points to the old one.
 
 With --deleted, it lists instead the deleted files that processes still hold
 open, largest first. Their space is only freed when the last holder closes
@@ -100,7 +100,7 @@ catches writers that exit too quickly for a scan, such as a cron job running
 date >> file, along with their origin. It needs root.
 
 With --top, for when the disk is filling up and you don't know which file is
-the culprit, it watches the whole filesystem that holds path (/ by default)
+the fessup, it watches the whole filesystem that holds path (/ by default)
 for 10s, or for --sample if given, and lists the files that grew, fastest
 first, with who wrote to them and how to stop the writers of the fastest.
 Other filesystems mounted below path are not watched. It needs root.
@@ -112,15 +112,15 @@ for a directory if any file under it is held open or grew, and with --deleted
 if a deleted file is held open, with --watch if anything wrote, and with
 --top if a file grew; 1 if not;
 2 on an error or wrong usage.`,
-		Example: `  culprit /var/log/syslog
-  culprit -w --sample 10s app.log
-  culprit --json --sample 0 app.log | jq '.advice'
-  sudo culprit /var/log/nginx/access.log
-  sudo culprit -w /var/log
-  sudo culprit --deleted /var/log
-  sudo culprit --watch --sample 2m /var/log/app.log
-  sudo culprit --top
-  sudo culprit --top --sample 1m /var`,
+		Example: `  fessup /var/log/syslog
+  fessup -w --sample 10s app.log
+  fessup --json --sample 0 app.log | jq '.advice'
+  sudo fessup /var/log/nginx/access.log
+  sudo fessup -w /var/log
+  sudo fessup --deleted /var/log
+  sudo fessup --watch --sample 2m /var/log/app.log
+  sudo fessup --top
+  sudo fessup --top --sample 1m /var`,
 
 		Version: version.Get().String(),
 
@@ -200,7 +200,7 @@ func runFile(cmd *cobra.Command, path string, opts report.Options, asJSON bool) 
 		return runDirectory(cmd, path, opts, asJSON)
 	}
 	if errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("%w; if it was deleted while still open, culprit --deleted finds it", err)
+		return fmt.Errorf("%w; if it was deleted while still open, fessup --deleted finds it", err)
 	} else if err != nil {
 		return err
 	}
@@ -249,7 +249,7 @@ func runWatch(cmd *cobra.Command, path string, limit time.Duration, asJSON bool)
 	if !asJSON {
 		out := cmd.OutOrStdout()
 		hooks.Started = func() {
-			fmt.Fprintf(cmd.ErrOrStderr(), "culprit: watching %s for writers; Ctrl-C to stop\n", path)
+			fmt.Fprintf(cmd.ErrOrStderr(), "fessup: watching %s for writers; Ctrl-C to stop\n", path)
 		}
 		hooks.Writer = func(wr watch.Writer) { _ = output.WatchedLine(out, wr) }
 	}
@@ -279,7 +279,7 @@ func runTop(cmd *cobra.Command, path string, limit time.Duration, asJSON bool) e
 		if limit > 0 {
 			howLong = "for " + limit.String() + "; Ctrl-C to stop early"
 		}
-		fmt.Fprintf(cmd.ErrOrStderr(), "culprit: watching the filesystem holding %s for growing files, %s\n", path, howLong)
+		fmt.Fprintf(cmd.ErrOrStderr(), "fessup: watching the filesystem holding %s for growing files, %s\n", path, howLong)
 	}
 	if asJSON {
 		started = nil
@@ -319,7 +319,7 @@ func render(cmd *cobra.Command, asJSON bool, v any, text func(io.Writer) error) 
 func warnDenied(cmd *cobra.Command, denied int) {
 	if denied > 0 {
 		fmt.Fprintf(cmd.ErrOrStderr(),
-			"culprit: warning: could not read the open files of %d processes; run as root to see them all\n",
+			"fessup: warning: could not read the open files of %d processes; run as root to see them all\n",
 			denied)
 	}
 }

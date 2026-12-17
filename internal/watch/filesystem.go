@@ -14,8 +14,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/rrchelbi/culprit/internal/origin"
-	"github.com/rrchelbi/culprit/internal/scan"
+	"github.com/rrchelbi/fessup/internal/origin"
+	"github.com/rrchelbi/fessup/internal/scan"
 )
 
 type FileWriter struct {
@@ -36,7 +36,7 @@ type GrownFile struct {
 	BytesPerSecond float64      `json:"bytes_per_second"`
 	ModifyEvents   int          `json:"modify_events"`
 	Writers        []FileWriter `json:"writers"`
-	// Unidentified counts writers that exited before culprit looked at them.
+	// Unidentified counts writers that exited before fessup looked at them.
 	Unidentified int `json:"unidentified"`
 }
 
@@ -52,7 +52,7 @@ type FilesystemResult struct {
 // holds path, until ctx ends or, if duration is not 0, for that long. Files
 // that grew most come first.
 //
-// Unlike Watch, nothing waits for culprit: holding up every open on a whole
+// Unlike Watch, nothing waits for fessup: holding up every open on a whole
 // filesystem could hang the machine. A writer that exits at once may
 // therefore go unidentified, though its file is still counted.
 func Filesystem(ctx context.Context, path string, duration time.Duration, started func()) (FilesystemResult, error) {

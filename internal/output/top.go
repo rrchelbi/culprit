@@ -7,8 +7,8 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/rrchelbi/culprit/internal/report"
-	"github.com/rrchelbi/culprit/internal/watch"
+	"github.com/rrchelbi/fessup/internal/report"
+	"github.com/rrchelbi/fessup/internal/watch"
 )
 
 const (
@@ -63,14 +63,14 @@ func TextTop(w io.Writer, t report.Top) error {
 
 	if len(t.Advice) > 0 {
 		fmt.Fprintln(tw)
-		fmt.Fprintf(tw, "To stop the writers of %s (culprit has not run any of these):\n", controlEscaper.Replace(t.Files[0].Path))
+		fmt.Fprintf(tw, "To stop the writers of %s (fessup has not run any of these):\n", controlEscaper.Replace(t.Files[0].Path))
 		for _, a := range t.Advice {
 			writeAdvice(tw, a)
 		}
 	}
 	if grown > 0 {
 		fmt.Fprintln(tw)
-		fmt.Fprintln(tw, "For the whole story of one file: culprit -w <file>, or sudo culprit --watch <file> for writers that come and go.")
+		fmt.Fprintln(tw, "For the whole story of one file: fessup -w <file>, or sudo fessup --watch <file> for writers that come and go.")
 	}
 	return tw.Flush()
 }

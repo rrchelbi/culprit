@@ -2,6 +2,16 @@
 
 Each release's section here becomes its GitHub release notes.
 
+## Unreleased
+
+### Changed
+
+- culprit is now called fessup. The command, the Go module
+  (`github.com/rrchelbi/fessup`), the release binaries
+  (`fessup-linux-amd64`, `fessup-linux-arm64`) and the `CULPRIT_*`
+  environment variables of the test offenders (now `FESSUP_*`) all take the
+  new name. Releases up to v0.3.0 keep the old one.
+
 ## [v0.3.0] - 2026-12-17
 
 ### Added
