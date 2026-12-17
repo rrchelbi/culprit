@@ -384,7 +384,18 @@ func TestRotatedLog(t *testing.T) {
 	if old.Rotation == nil || old.Rotation.Name != log {
 		t.Fatalf("rotation = %+v, want %s", old.Rotation, log)
 	}
-	adviceWith(t, report.Report{Advice: old.Rotation.Reopen}, "kill -HUP "+strconv.Itoa(pid), "handles SIGHUP")
+	// rotated.sh shares the test's origin: on a CI runner, the runner's
+	// service, which is reloaded or restarted rather than sent SIGHUP.
+	own, err := origin.Detect(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopen := report.Report{Advice: old.Rotation.Reopen}
+	if own.Kind == origin.KindService || own.Kind == origin.KindUserService {
+		adviceWith(t, reopen, "systemctl", "")
+	} else {
+		adviceWith(t, reopen, "kill -HUP "+strconv.Itoa(pid), "handles SIGHUP")
+	}
 
 	if err := cmd.Process.Signal(syscall.SIGHUP); err != nil {
 		t.Fatal(err)
