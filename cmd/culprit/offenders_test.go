@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -363,5 +364,34 @@ func TestWatchTopFindsSteadyWriter(t *testing.T) {
 	}
 	if top.SecondsToFull == nil || top.AvailableBytes == 0 {
 		t.Errorf("disk: available %d, to full %v", top.AvailableBytes, top.SecondsToFull)
+	}
+}
+
+func TestRotatedLog(t *testing.T) {
+	log := logFile(t)
+	cmd := startBackground(t, "rotated.sh", log)
+	waitUntilWritten(t, log+".1", 5*time.Second)
+	pid := cmd.Process.Pid
+
+	current := culprit(t, "-w", log)
+	if len(current.Entries) != 0 || len(current.RotatedAway) != 1 {
+		t.Fatalf("report on %s = %+v, want no writer and %s.1 rotated away", log, current, log)
+	}
+	old := current.RotatedAway[0]
+	if old.Target.Path != log+".1" || old.Growth == nil || old.Growth.BytesPerSecond <= 0 {
+		t.Errorf("rotated away = %s, growth %+v", old.Target.Path, old.Growth)
+	}
+	if old.Rotation == nil || old.Rotation.Name != log {
+		t.Fatalf("rotation = %+v, want %s", old.Rotation, log)
+	}
+	adviceWith(t, report.Report{Advice: old.Rotation.Reopen}, "kill -HUP "+strconv.Itoa(pid), "handles SIGHUP")
+
+	if err := cmd.Process.Signal(syscall.SIGHUP); err != nil {
+		t.Fatal(err)
+	}
+	waitUntilWritten(t, log, 5*time.Second)
+	r := culprit(t, "-w", log)
+	if !slices.ContainsFunc(r.Entries, func(e report.Entry) bool { return e.Process.PID == pid }) || len(r.RotatedAway) != 0 {
+		t.Errorf("after SIGHUP, report on %s = %+v, want rotated.sh writing to it", log, r)
 	}
 }
