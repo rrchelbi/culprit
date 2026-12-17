@@ -117,6 +117,17 @@ process held them, fastest growing first. Files are matched by device and
 inode, so one reached through a bind mount still counts. A directory with
 more than 100,000 files is refused; pick a narrower one.
 
+**Rotated logs.** After logrotate renames `app.log` to `app.log.1` and
+creates a new `app.log`, a writer that held the old file open keeps filling
+`app.log.1`, and `app.log` stays empty. culprit flags such a file, whether it
+was renamed (`.1`, `-20261217`, `.old` and the like) or deleted, once another
+file has its name. Instead of how to stop the writers, it says how to make
+them write to the new file: `systemctl reload` for a service that supports
+it, `kill -HUP` for a process that handles SIGHUP, a restart otherwise. If an
+entry in `/etc/logrotate.d` covers the log, it names it and suggests
+`copytruncate`, so it does not happen again. Asked about the empty new
+`app.log`, culprit points to the old file still being written.
+
 **Deleted files.** `df` says the disk is full but `du` can't find what is using
 it: a process still holds a file that was deleted, and its space only comes back
 once the file is closed. `culprit --deleted` lists every such file, largest
@@ -204,6 +215,7 @@ to write to:
 | `service.sh` | `steady.sh` as a user service with `Restart=always` | a service that comes back when killed |
 | `container.sh` | from a Docker container with `--restart always` | a container |
 | `cron.sh install` | `steady.sh` every minute from your crontab | a cron job (`cron.sh remove` undoes it) |
+| `rotated.sh` | a line every 100 ms, then rotates its own log and keeps writing to the old one | a rotated log (`kill -HUP` makes it reopen it) |
 | `deleter.sh` | to a log it deleted | a deleted file still filling the disk (`culprit --deleted`) |
 | `flicker.sh` | a line every 200 ms, each from a new `date` process | a writer only `--watch` can catch |
 | `mapper.py` | through a shared memory mapping, like a database | a `mem` row |

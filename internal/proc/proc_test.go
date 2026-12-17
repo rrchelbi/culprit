@@ -11,11 +11,14 @@ import (
 func TestParseStatus(t *testing.T) {
 	// A command name with spaces and a parenthesis, which breaks naive
 	// parsing of /proc/<pid>/stat.
-	in := "Name:\tmy (evil) cmd\nUmask:\t0022\nState:\tS (sleeping)\nPPid:\t17\nUid:\t1000\t0\t0\t0\n"
+	in := "Name:\tmy (evil) cmd\nUmask:\t0022\nState:\tS (sleeping)\nPPid:\t17\nUid:\t1000\t0\t0\t0\nSigCgt:\t0000000000010001\n"
 	got, err := ParseStatus(in)
-	want := Status{Comm: "my (evil) cmd", PPID: 17, UID: 0}
+	want := Status{Comm: "my (evil) cmd", PPID: 17, UID: 0, Caught: 0x10001}
 	if err != nil || got != want {
 		t.Errorf("ParseStatus = %+v, %v; want %+v", got, err, want)
+	}
+	if !got.Catches(unix.SIGHUP) || !got.Catches(unix.SIGCHLD) || got.Catches(unix.SIGTERM) {
+		t.Errorf("Caught %x: want SIGHUP and SIGCHLD only", got.Caught)
 	}
 	if _, err := ParseStatus("Name:\tx\n"); err == nil {
 		t.Error("incomplete status accepted")

@@ -83,6 +83,12 @@ Finally it suggests how to stop each writer: systemctl for a service,
 docker for a container, the crontab line for a cron job, kill otherwise.
 It only prints these commands and never runs them.
 
+A log rotated away while its writers still write to it, as app.log.1 is
+when logrotate renamed it but the writer never reopened app.log, is flagged
+as rotated. The advice is then how to make the writers reopen the log:
+systemctl reload, kill -HUP, or a restart. Asked about the new, empty log,
+culprit points to the old one.
+
 With --deleted, it lists instead the deleted files that processes still hold
 open, largest first. Their space is only freed when the last holder closes
 them, which is why df can show a full disk that du cannot explain. Give a

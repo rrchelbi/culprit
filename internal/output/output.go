@@ -31,6 +31,10 @@ func Text(w io.Writer, r report.Report) error {
 	} else {
 		fmt.Fprintf(tw, "%s (device %d:%d, inode %d)\n", t.Path, major(t.Dev), minor(t.Dev), t.Ino)
 	}
+	if rot := r.Rotation; rot != nil {
+		fmt.Fprintf(tw, "Rotated: %s is another file now, but the writers below still write to this one.\n",
+			controlEscaper.Replace(rot.Name))
+	}
 	if len(r.Entries) == 0 {
 		fmt.Fprintln(tw, "No process has it open.")
 	} else {
@@ -43,7 +47,13 @@ func Text(w io.Writer, r report.Report) error {
 			fmt.Fprintln(tw, "It grew while no process held it open, so its writer opens and closes it on each write.")
 		}
 	}
-	if len(r.Advice) > 0 {
+	if rot := r.Rotation; rot != nil && len(rot.Reopen) > 0 {
+		fmt.Fprintln(tw)
+		fmt.Fprintf(tw, "To make them write to %s instead (culprit has not run any of these):\n", controlEscaper.Replace(rot.Name))
+		for _, a := range rot.Reopen {
+			writeAdvice(tw, a)
+		}
+	} else if len(r.Advice) > 0 {
 		fmt.Fprintln(tw)
 		fmt.Fprintln(tw, "To stop it (culprit has not run any of these):")
 		for _, a := range r.Advice {
@@ -64,7 +74,14 @@ func Text(w io.Writer, r report.Report) error {
 			fmt.Fprintf(tw, "%s%s\n", indent, n)
 		}
 	}
-	return tw.Flush()
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	if len(r.RotatedAway) > 0 {
+		fmt.Fprintf(w, "\nIt was rotated, but processes still write to the file that had its name before:\n")
+		return textFiles(w, r.RotatedAway)
+	}
+	return nil
 }
 
 func TextDeleted(w io.Writer, d report.Deleted) error {
@@ -205,11 +222,14 @@ func writeAdvice(w io.Writer, a advise.Advice) {
 	for i, pid := range a.PIDs {
 		pids[i] = strconv.Itoa(pid)
 	}
-	label := "PID"
-	if len(pids) > 1 {
-		label = "PIDs"
+	switch len(pids) {
+	case 0:
+		fmt.Fprintf(w, "\n  %s\n", a.Origin)
+	case 1:
+		fmt.Fprintf(w, "\n  %s, PID %s\n", a.Origin, pids[0])
+	default:
+		fmt.Fprintf(w, "\n  %s, PIDs %s\n", a.Origin, strings.Join(pids, " "))
 	}
-	fmt.Fprintf(w, "\n  %s, %s %s\n", a.Origin, label, strings.Join(pids, " "))
 	for _, c := range a.Commands {
 		fmt.Fprintf(w, "    $ %s\n", c)
 	}
