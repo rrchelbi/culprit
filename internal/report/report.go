@@ -33,7 +33,21 @@ type Report struct {
 	Growth  *growth.Result  `json:"growth,omitempty"`
 	Advice  []advise.Advice `json:"advice"`
 	// Reclaim frees a deleted file's space without stopping its holders.
-	Reclaim *advise.Advice `json:"reclaim,omitempty"`
+	Reclaim  *advise.Advice `json:"reclaim,omitempty"`
+	Rotation *Rotation      `json:"rotation,omitempty"`
+	// RotatedAway are the files that used to have this one's name, rotated
+	// away while processes still write to them. They are only looked for
+	// when nothing writes to this one.
+	RotatedAway []Report `json:"rotated_away,omitempty"`
+}
+
+// Rotation means the file was renamed or deleted, and another file now has
+// its name, but processes still write to it rather than to that other file.
+type Rotation struct {
+	// Name is the one its writers opened it by.
+	Name string `json:"name"`
+	// Reopen makes the writers switch to the file now at Name.
+	Reopen []advise.Advice `json:"reopen"`
 }
 
 type Deleted struct {
@@ -69,14 +83,50 @@ func Build(ctx context.Context, path string, opts Options) (Report, error) {
 		return Report{}, err
 	}
 	r, writers := assemble(res)
+	var awayJobs []sampleJob
+	if !slices.ContainsFunc(r.Entries, func(e Entry) bool { return e.Writes() }) {
+		r.RotatedAway, awayJobs = rotatedAway(res.Target)
+	}
 	if opts.Sample > 0 {
+		var wg sync.WaitGroup
+		wg.Go(func() { sampleAll(ctx, r.RotatedAway, awayJobs, opts.Sample) })
 		g, err := growth.Measure(ctx, res.Target.Path, opts.Sample, sampleInterval, writers)
+		wg.Wait()
 		if err != nil {
 			return Report{}, fmt.Errorf("measure growth: %w", err)
 		}
 		r.Growth = &g
 	}
 	return r, nil
+}
+
+// rotatedAway looks for the files that had path's name and still have
+// writers. A deleted one is sampled through its writer's descriptor.
+func rotatedAway(t scan.Target) ([]Report, []sampleJob) {
+	found, err := scan.RotatedAway(t)
+	if err != nil {
+		return nil, nil
+	}
+	var reports []Report
+	var jobs []sampleJob
+	for _, f := range found {
+		r, writers := assemble(f)
+		if len(r.Entries) == 0 {
+			continue
+		}
+		r.Denied = 0
+		path := f.Target.Path
+		if f.Target.Deleted {
+			holder, fd, ok := reclaimVia(r.Entries)
+			if !ok {
+				continue
+			}
+			path = proc.Path(holder.PID, "fd", strconv.Itoa(fd))
+		}
+		reports = append(reports, r)
+		jobs = append(jobs, sampleJob{len(reports) - 1, path, writers})
+	}
+	return reports, jobs
 }
 
 // BuildDeleted reports every deleted file still held open, or with under set,
@@ -238,6 +288,11 @@ func assemble(res scan.Result) (Report, []growth.Descriptor) {
 		}
 	}
 	r.Advice = advise.For(writers)
+	if len(writers) > 0 {
+		if name, ok := scan.RotatedFrom(res.Target); ok {
+			r.Rotation = &Rotation{Name: name, Reopen: advise.Reopen(writers, name)}
+		}
+	}
 	return r, descriptors
 }
 
