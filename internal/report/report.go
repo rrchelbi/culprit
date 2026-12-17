@@ -14,11 +14,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/rrchelbi/culprit/internal/advise"
-	"github.com/rrchelbi/culprit/internal/growth"
-	"github.com/rrchelbi/culprit/internal/origin"
-	"github.com/rrchelbi/culprit/internal/proc"
-	"github.com/rrchelbi/culprit/internal/scan"
+	"github.com/rrchelbi/fessup/internal/advise"
+	"github.com/rrchelbi/fessup/internal/growth"
+	"github.com/rrchelbi/fessup/internal/origin"
+	"github.com/rrchelbi/fessup/internal/proc"
+	"github.com/rrchelbi/fessup/internal/scan"
 )
 
 type Entry struct {

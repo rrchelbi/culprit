@@ -10,10 +10,10 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/rrchelbi/culprit/internal/advise"
-	"github.com/rrchelbi/culprit/internal/growth"
-	"github.com/rrchelbi/culprit/internal/report"
-	"github.com/rrchelbi/culprit/internal/scan"
+	"github.com/rrchelbi/fessup/internal/advise"
+	"github.com/rrchelbi/fessup/internal/growth"
+	"github.com/rrchelbi/fessup/internal/report"
+	"github.com/rrchelbi/fessup/internal/scan"
 )
 
 func JSON(w io.Writer, v any) error {
@@ -49,13 +49,13 @@ func Text(w io.Writer, r report.Report) error {
 	}
 	if rot := r.Rotation; rot != nil && len(rot.Reopen) > 0 {
 		fmt.Fprintln(tw)
-		fmt.Fprintf(tw, "To make them write to %s instead (culprit has not run any of these):\n", controlEscaper.Replace(rot.Name))
+		fmt.Fprintf(tw, "To make them write to %s instead (fessup has not run any of these):\n", controlEscaper.Replace(rot.Name))
 		for _, a := range rot.Reopen {
 			writeAdvice(tw, a)
 		}
 	} else if len(r.Advice) > 0 {
 		fmt.Fprintln(tw)
-		fmt.Fprintln(tw, "To stop it (culprit has not run any of these):")
+		fmt.Fprintln(tw, "To stop it (fessup has not run any of these):")
 		for _, a := range r.Advice {
 			writeAdvice(tw, a)
 		}
@@ -64,7 +64,7 @@ func Text(w io.Writer, r report.Report) error {
 		fmt.Fprintln(tw)
 		indent := ""
 		if len(rc.Commands) > 0 {
-			fmt.Fprintln(tw, "Or, to free its space now without stopping anything (culprit has not run this either):")
+			fmt.Fprintln(tw, "Or, to free its space now without stopping anything (fessup has not run this either):")
 			indent = "    "
 		}
 		for _, c := range rc.Commands {
@@ -111,7 +111,7 @@ func TextDirectory(w io.Writer, d report.Directory) error {
 		if d.Unreadable == 0 {
 			fmt.Fprintln(w, ".")
 		} else {
-			fmt.Fprintln(w, " in the parts culprit could read.")
+			fmt.Fprintln(w, " in the parts fessup could read.")
 		}
 	case grownUnheld == 0:
 		fmt.Fprintf(w, "%s under %s held open, fastest growing first.\n", files(held), d.Path)

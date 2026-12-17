@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/rrchelbi/culprit/internal/origin"
-	"github.com/rrchelbi/culprit/internal/proc"
-	"github.com/rrchelbi/culprit/internal/scan"
+	"github.com/rrchelbi/fessup/internal/origin"
+	"github.com/rrchelbi/fessup/internal/proc"
+	"github.com/rrchelbi/fessup/internal/scan"
 )
 
 type Writer struct {
