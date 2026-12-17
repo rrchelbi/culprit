@@ -11,6 +11,12 @@ Each release's section here becomes its GitHub release notes.
   by default) for 10s, or for `--sample`, and lists the files that grew,
   fastest first, with their writers, how soon the disk will be full, and how
   to stop the writers of the fastest one.
+- Rotated logs: a file renamed or deleted by log rotation that processes
+  still write to, while another file has its name, is flagged as rotated.
+  The advice then makes the writers reopen the log instead of stopping them:
+  `systemctl reload`, `kill -HUP` for a process that handles SIGHUP, or a
+  restart, plus the logrotate entry to add `copytruncate` to. Asked about the
+  new, empty log, culprit points to the old file still being written.
 
 ## [v0.2.1] - 2026-12-15
 
