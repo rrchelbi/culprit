@@ -406,3 +406,102 @@ func TestRotatedLog(t *testing.T) {
 		t.Errorf("after SIGHUP, report on %s = %+v, want rotated.sh writing to it", log, r)
 	}
 }
+
+// adviceFrom finds the advice whose origin starts with prefix.
+func adviceFrom(t *testing.T, r report.Report, prefix string) advise.Advice {
+	t.Helper()
+	i := slices.IndexFunc(r.Advice, func(a advise.Advice) bool { return strings.HasPrefix(a.Origin, prefix) })
+	if i < 0 {
+		t.Fatalf("no advice for %q: %+v", prefix, r.Advice)
+	}
+	return r.Advice[i]
+}
+
+func noAdviceRuns(t *testing.T, r report.Report, command string) {
+	t.Helper()
+	for _, a := range r.Advice {
+		if slices.ContainsFunc(a.Commands, func(c string) bool { return strings.Contains(c, command) }) {
+			t.Errorf("advice %+v runs %q", a, command)
+		}
+	}
+}
+
+// dockerd writes the container's log, under /var/lib/docker, which only root
+// can read.
+func TestDockerLogAsRoot(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root")
+	}
+	if exec.Command("docker", "image", "inspect", "alpine:3").Run() != nil {
+		t.Skip("docker or the alpine:3 image is not available")
+	}
+	name := uniqueName()
+	cmd := exec.Command(offender("chatty-container.sh"))
+	cmd.Env = append(os.Environ(), "FESSUP_OFFENDER="+name)
+	out, err := cmd.Output()
+	t.Cleanup(func() { exec.Command("docker", "rm", "-f", name).Run() })
+	if err != nil {
+		t.Fatalf("chatty-container.sh: %v", err)
+	}
+	log := strings.TrimSpace(string(out))
+	waitUntilWritten(t, log, 15*time.Second)
+
+	r := fessup(t, "-w", log)
+	if e := entryFor(t, r, origin.KindService); e.Process.Comm != "dockerd" {
+		t.Errorf("writer = %+v, want dockerd", e.Process)
+	}
+	a := adviceFrom(t, r, "log of docker "+name)
+	if !slices.Contains(a.Commands, "docker stop "+name) || !slices.Contains(a.Commands, "truncate -s 0 "+log) {
+		t.Errorf("commands = %q, want docker stop %s and truncate -s 0 %s", a.Commands, name, log)
+	}
+	if !slices.ContainsFunc(a.Notes, func(n string) bool { return strings.Contains(n, "no size limit") }) {
+		t.Errorf("notes = %q, want one about its size limit", a.Notes)
+	}
+	noAdviceRuns(t, r, "systemctl stop docker")
+}
+
+func activeJournal(t *testing.T) string {
+	t.Helper()
+	id, err := os.ReadFile("/etc/machine-id")
+	if err != nil {
+		t.Skip("no machine ID")
+	}
+	for _, dir := range []string{"/var/log/journal", "/run/log/journal"} {
+		path := filepath.Join(dir, strings.TrimSpace(string(id)), "system.journal")
+		if _, err := os.Stat(path); err == nil {
+			return path
+		}
+	}
+	t.Skip("no system journal")
+	return ""
+}
+
+func TestJournalAsRoot(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root")
+	}
+	journal := activeJournal(t)
+	unit := uniqueName() + ".service"
+	cmd := exec.Command(offender("chatty-service.sh"))
+	cmd.Env = append(os.Environ(), "FESSUP_OFFENDER="+uniqueName())
+	out, err := cmd.CombinedOutput()
+	t.Cleanup(func() { exec.Command("systemctl", "stop", unit).Run() })
+	if err != nil {
+		t.Fatalf("chatty-service.sh: %v\n%s", err, out)
+	}
+	time.Sleep(3 * time.Second)
+
+	r := fessup(t, "-w", journal)
+	j := adviceFrom(t, r, "journal, written by systemd-journald")
+	if !slices.ContainsFunc(j.Commands, func(c string) bool { return strings.HasPrefix(c, "journalctl --rotate --vacuum-size=") }) {
+		t.Errorf("commands = %q, want journalctl --vacuum-size", j.Commands)
+	}
+	if !slices.ContainsFunc(j.Notes, func(n string) bool { return strings.Contains(n, "Logging most in the last minute: "+unit) }) {
+		t.Errorf("notes = %q, want %s logging most", j.Notes, unit)
+	}
+	s := adviceFrom(t, r, "service "+unit+", which logs most")
+	if !slices.Contains(s.Commands, "systemctl stop "+unit) {
+		t.Errorf("commands = %q, want systemctl stop %s", s.Commands, unit)
+	}
+	noAdviceRuns(t, r, "systemd-journald")
+}

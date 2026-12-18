@@ -61,13 +61,13 @@ tasks:
       - go test -race -count=1 -tags integration ./...
 
   test:root:
-    desc: Run the tests that need root (--watch), with sudo
+    desc: Run the tests that need root (--watch, daemon logs), with sudo
     cmds:
       - go test -c -race -o bin/watch.test ./internal/watch
       - go test -c -race -tags integration -o bin/fessup.test ./cmd/fessup
       - sudo bin/watch.test -test.count=1 -test.run Watch
       # From the package directory, where the tests find offenders/.
-      - cd cmd/fessup && sudo ../../bin/fessup.test -test.count=1 -test.run Watch
+      - cd cmd/fessup && sudo ../../bin/fessup.test -test.count=1 -test.run 'Watch|AsRoot'
 
   cover:
     desc: Write a coverage report to bin/coverage.html

@@ -235,6 +235,8 @@ to write to:
 | `rotated.sh` | a line every 100 ms, then rotates its own log and keeps writing to the old one | a rotated log (`kill -HUP` makes it reopen it) |
 | `deleter.sh` | to a log it deleted | a deleted file still filling the disk (`fessup --deleted`) |
 | `flicker.sh` | a line every 200 ms, each from a new `date` process | a writer only `--watch` can catch |
+| `chatty-container.sh` | to stdout from a container with no log limit; takes no file, prints its log's path | a container's log, written by dockerd (as root) |
+| `chatty-service.sh` | long lines to the journal from a system service; takes no file | the service logging most (as root) |
 | `mapper.py` | through a shared memory mapping, like a database | a `mem` row |
 
 ```
@@ -248,7 +250,7 @@ systemctl --user stop fessup-offender
 ```
 task test               # unit tests, with the race detector
 task test:integration   # also runs the offenders; needs systemd user services and Docker
-task test:root          # the --watch tests, which need root; runs them with sudo
+task test:root          # the tests that need root (--watch, daemon logs); runs them with sudo
 task lint               # gofmt, go mod tidy, go vet, golangci-lint, shellcheck, actionlint
 task ci                 # lint, tests and build, as CI runs them
 FESSUP_TEST_CRON=1 go test -tags integration -run Cron ./cmd/fessup   # edits your crontab
