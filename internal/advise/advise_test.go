@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -20,6 +21,7 @@ type fakeSystem struct {
 	files    map[string]string
 	cmdlines map[int][]string
 	statuses map[int]proc.Status
+	links    map[string]string
 }
 
 func (f fakeSystem) env(euid int) env {
@@ -59,6 +61,13 @@ func (f fakeSystem) env(euid int) env {
 			}
 			return proc.Status{}, fs.ErrNotExist
 		},
+		resolve: func(path string) (string, error) {
+			if target, ok := f.links[path]; ok {
+				return target, nil
+			}
+			return path, nil
+		},
+		userName: func(uid int) string { return "user" + strconv.Itoa(uid) },
 	}
 }
 
