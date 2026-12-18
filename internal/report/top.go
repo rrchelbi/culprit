@@ -60,7 +60,8 @@ func BuildTop(ctx context.Context, path string, duration time.Duration, started 
 		var writers []advise.Writer
 		for _, wr := range res.Files[0].Writers {
 			_, err := proc.ReadStatus(wr.Process.PID)
-			writers = append(writers, advise.Writer{Process: wr.Process, Origin: wr.Origin, Exited: err != nil})
+			writers = append(writers, advise.Writer{Process: wr.Process, Origin: wr.Origin, Exited: err != nil,
+				Files: []string{res.Files[0].Path}})
 		}
 		t.Advice = advise.For(writers)
 	}

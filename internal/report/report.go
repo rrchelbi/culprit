@@ -284,7 +284,7 @@ func assemble(res scan.Result) (Report, []growth.Descriptor) {
 			}
 		}
 		if m.Writes() {
-			writers = append(writers, advise.Writer{Process: m.Process, Origin: o})
+			writers = append(writers, advise.Writer{Process: m.Process, Origin: o, Files: []string{res.Target.Path}})
 		}
 	}
 	r.Advice = advise.For(writers)

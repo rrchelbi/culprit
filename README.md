@@ -117,6 +117,23 @@ process held them, fastest growing first. Files are matched by device and
 inode, so one reached through a bind mount still counts. A directory with
 more than 100,000 files is refused; pick a narrower one.
 
+**Logs written for others.** Some daemons write the logs of other programs:
+dockerd those of its containers, containerd or CRI-O those of Kubernetes pods,
+conmon those of Podman containers, and systemd-journald those of every
+service. Stopping one of them would stop everything it serves, so fessup
+recognises their log files by path and advises about the program the log
+belongs to instead:
+
+- A container's log (`/var/lib/docker/containers/<id>/<id>-json.log`, and
+  Podman's `ctr.log`) gets the command to stop that container, a `truncate`
+  that empties the log while it keeps running, and, when the log has no
+  `max-size`, how to give it one, in the Compose file for a Compose service.
+- A pod's log under `/var/log/pods` gets the pod and container it belongs
+  to, a `truncate`, and how to find the workload that owns the pod.
+- A journal file gets `journalctl --rotate --vacuum-size`, the
+  `SystemMaxUse=` that limits the journal now and how to lower it, and the
+  services that logged most in the last minute, with how to stop the first.
+
 **Rotated logs.** After logrotate renames `app.log` to `app.log.1` and
 creates a new `app.log`, a writer that held the old file open keeps filling
 `app.log.1`, and `app.log` stays empty. fessup flags such a file, whether it
@@ -218,6 +235,8 @@ to write to:
 | `rotated.sh` | a line every 100 ms, then rotates its own log and keeps writing to the old one | a rotated log (`kill -HUP` makes it reopen it) |
 | `deleter.sh` | to a log it deleted | a deleted file still filling the disk (`fessup --deleted`) |
 | `flicker.sh` | a line every 200 ms, each from a new `date` process | a writer only `--watch` can catch |
+| `chatty-container.sh` | to stdout from a container with no log limit; takes no file, prints its log's path | a container's log, written by dockerd (as root) |
+| `chatty-service.sh` | long lines to the journal from a system service; takes no file | the service logging most (as root) |
 | `mapper.py` | through a shared memory mapping, like a database | a `mem` row |
 
 ```
@@ -231,7 +250,7 @@ systemctl --user stop fessup-offender
 ```
 task test               # unit tests, with the race detector
 task test:integration   # also runs the offenders; needs systemd user services and Docker
-task test:root          # the --watch tests, which need root; runs them with sudo
+task test:root          # the tests that need root (--watch, daemon logs); runs them with sudo
 task lint               # gofmt, go mod tidy, go vet, golangci-lint, shellcheck, actionlint
 task ci                 # lint, tests and build, as CI runs them
 FESSUP_TEST_CRON=1 go test -tags integration -run Cron ./cmd/fessup   # edits your crontab
