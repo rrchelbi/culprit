@@ -52,7 +52,7 @@ func BuildWatch(ctx context.Context, path string, duration time.Duration, hooks 
 		_, err := proc.ReadStatus(wr.Process.PID)
 		exited := err != nil
 		w.Writers = append(w.Writers, WatchedWriter{Writer: wr, Exited: exited})
-		writers = append(writers, advise.Writer{Process: wr.Process, Origin: wr.Origin, Exited: exited})
+		writers = append(writers, advise.Writer{Process: wr.Process, Origin: wr.Origin, Exited: exited, Files: wr.Files})
 	}
 	w.Advice = advise.For(writers)
 	return w, nil
