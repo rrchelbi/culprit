@@ -117,6 +117,23 @@ process held them, fastest growing first. Files are matched by device and
 inode, so one reached through a bind mount still counts. A directory with
 more than 100,000 files is refused; pick a narrower one.
 
+**Logs written for others.** Some daemons write the logs of other programs:
+dockerd those of its containers, containerd or CRI-O those of Kubernetes pods,
+conmon those of Podman containers, and systemd-journald those of every
+service. Stopping one of them would stop everything it serves, so fessup
+recognises their log files by path and advises about the program the log
+belongs to instead:
+
+- A container's log (`/var/lib/docker/containers/<id>/<id>-json.log`, and
+  Podman's `ctr.log`) gets the command to stop that container, a `truncate`
+  that empties the log while it keeps running, and, when the log has no
+  `max-size`, how to give it one, in the Compose file for a Compose service.
+- A pod's log under `/var/log/pods` gets the pod and container it belongs
+  to, a `truncate`, and how to find the workload that owns the pod.
+- A journal file gets `journalctl --rotate --vacuum-size`, the
+  `SystemMaxUse=` that limits the journal now and how to lower it, and the
+  services that logged most in the last minute, with how to stop the first.
+
 **Rotated logs.** After logrotate renames `app.log` to `app.log.1` and
 creates a new `app.log`, a writer that held the old file open keeps filling
 `app.log.1`, and `app.log` stays empty. fessup flags such a file, whether it

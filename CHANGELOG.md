@@ -4,6 +4,21 @@ Each release's section here becomes its GitHub release notes.
 
 ## Unreleased
 
+### Added
+
+- Logs that a daemon writes for others are recognised, so fessup no longer
+  suggests stopping that daemon, which would stop everything it serves:
+  - A Docker container's log, written by dockerd: how to stop that container,
+    a `truncate` that empties the log while it keeps running, and how to give
+    a log with no `max-size` one, in the Compose file for a Compose service.
+    Podman's `ctr.log`, written by conmon, gets the same.
+  - A Kubernetes pod's log under `/var/log/pods`, written by containerd or
+    CRI-O: the pod and container it belongs to, a `truncate`, and how to find
+    the workload that owns the pod.
+  - A systemd journal file: `journalctl --rotate --vacuum-size`, the
+    `SystemMaxUse=` in force and how to lower it, and the services that
+    logged most in the last minute, with how to stop the first.
+
 ### Changed
 
 - culprit is now called fessup. The command, the Go module
