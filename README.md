@@ -72,6 +72,7 @@ fessup --top [flags] [path]
       --deleted             list deleted files still held open, optionally under dir
       --watch               report processes as they write, until Ctrl-C or for --sample (needs root)
       --top                 find the files growing fastest on the filesystem holding path, / by default (needs root)
+  -x, --one-file-system     with --top, leave out the filesystems mounted below path
       --sample duration     how long to watch the file grow; 0 to skip (default 3s)
       --completion shell    print a completion script for bash, zsh or fish
   -V, --version             print the version
@@ -194,13 +195,17 @@ RATE       GREW      SIZE      WRITERS              FILE
 Disk:  1.7 GiB available, full in about 8 days at 2.6 KiB/s, all these files together
 ```
 
+The disks mounted below the path are watched too, such as a separate `/home`
+under `/`, each with a `Disk:` line of its own when a file on it grew; `-x`
+keeps to the filesystem holding the path. So is tmpfs, as `/tmp` often is,
+but not under `/dev` or `/run`. Kernel filesystems, read-only images such as
+snaps, and network shares are left out.
+
 followed by how to stop the writers of the fastest one. Writers that open
 and close the file on each write are seen too. A file written without
 growing, as a database overwrites its pages, is only counted. A writer that
 exits at once can go unidentified, counted as `gone`; `fessup --watch` on
-that file names it. Other filesystems mounted below the path, such as a
-separate `/home` under `/`, are not watched, and writes through a memory
-mapping are not seen.
+that file names it. Writes through a memory mapping are not seen.
 
 **Growth.** How fast the file grew while sampled, and when the filesystem will
 be full at that rate. A file that grows while no process holds it open has a
@@ -225,7 +230,8 @@ writer that opens and closes it on each write, such as `echo >> file`.
   process that inherits the file already open, like `date` in
   `date >> file`, can exit before fessup sees it; fessup then names who
   opened the file, such as the shell. This needs root.
-- **Top.** fanotify reports every write on the filesystem, and each file's
+- **Top.** fanotify reports every write on the filesystem, and on each one
+  mounted below the path that `/proc/self/mountinfo` lists, and each file's
   size is read when it is written to. Nothing waits for fessup here, since
   holding up every open on a whole filesystem could hang the machine.
 - **Advice.** Read `systemctl show`, `docker inspect` and the crontabs to pick
