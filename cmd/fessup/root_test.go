@@ -59,7 +59,7 @@ func TestRunText(t *testing.T) {
 }
 
 func TestRunUsage(t *testing.T) {
-	for _, args := range [][]string{{}, {"a", "b"}, {"--nope", "a"}, {"--completion", "bash", "a"}, {"--completion", "tcsh"}, {"--watch"}, {"--watch", "--deleted", "a"}, {"--top", "a", "b"}, {"--top", "--watch", "a"}, {"--top", "--deleted"}} {
+	for _, args := range [][]string{{}, {"a", "b"}, {"--nope", "a"}, {"--completion", "bash", "a"}, {"--completion", "tcsh"}, {"--watch"}, {"--watch", "--deleted", "a"}, {"--top", "a", "b"}, {"--top", "--watch", "a"}, {"--top", "--deleted"}, {"-x", "a"}, {"--watch", "-x", "a"}} {
 		var stdout, stderr bytes.Buffer
 		if ec := run(context.Background(), args, &stdout, &stderr); ec != ExitError {
 			t.Errorf("run(%q) = %d, want %d", args, ec, ExitError)

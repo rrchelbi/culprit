@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"strings"
 	"time"
 
 	"github.com/rrchelbi/fessup/internal/output"
@@ -62,6 +63,7 @@ func rootCmd() *cobra.Command {
 		deleted    bool
 		watching   bool
 		top        bool
+		oneFS      bool
 		completion string
 	)
 	cmd := &cobra.Command{
@@ -100,10 +102,11 @@ catches writers that exit too quickly for a scan, such as a cron job running
 date >> file, along with their origin. It needs root.
 
 With --top, for when the disk is filling up and you don't know which file is
-the fessup, it watches the whole filesystem that holds path (/ by default)
-for 10s, or for --sample if given, and lists the files that grew, fastest
-first, with who wrote to them and how to stop the writers of the fastest.
-Other filesystems mounted below path are not watched. It needs root.
+to blame, it watches the whole filesystem that holds path (/ by default),
+and the disks mounted below path, for 10s, or for --sample if given. It lists
+the files that grew, fastest first, with who wrote to them, when each
+filesystem will be full, and how to stop the writers of the fastest.
+-x keeps it to the filesystem holding path. It needs root.
 
 Run it as root to see every user's processes.
 
@@ -131,6 +134,8 @@ if a deleted file is held open, with --watch if anything wrote, and with
 				check = cobra.NoArgs
 			case countTrue(deleted, watching, top) > 1:
 				return UsageError{errors.New("only one of --deleted, --watch and --top can be used at a time")}
+			case oneFS && !top:
+				return UsageError{errors.New("-x only applies to --top")}
 			case deleted, top:
 				check = cobra.MaximumNArgs(1)
 			}
@@ -168,7 +173,7 @@ if a deleted file is held open, with --watch if anything wrote, and with
 				if cmd.Flags().Changed("sample") {
 					limit = opts.Sample
 				}
-				return runTop(cmd, path, limit, asJSON)
+				return runTop(cmd, path, report.TopOptions{Duration: limit, OneFilesystem: oneFS}, asJSON)
 			}
 			return runFile(cmd, args[0], opts, asJSON)
 		},
@@ -183,6 +188,7 @@ if a deleted file is held open, with --watch if anything wrote, and with
 	flags.BoolVar(&deleted, "deleted", false, "list deleted files still held open, optionally only those under a directory")
 	flags.BoolVar(&watching, "watch", false, "report processes as they write, until Ctrl-C or for --sample if given (needs root)")
 	flags.BoolVar(&top, "top", false, "find the files growing fastest on the filesystem holding path, / by default (needs root)")
+	flags.BoolVarP(&oneFS, "one-file-system", "x", false, "with --top, leave out the filesystems mounted below path")
 	flags.DurationVar(&opts.Sample, "sample", 3*time.Second, "how long to watch the file grow; 0 to skip")
 	flags.StringVar(&completion, "completion", "", "print a completion script for `shell` (bash, zsh or fish)")
 	flags.BoolP("version", "V", false, "print the version")
@@ -273,18 +279,21 @@ func runWatch(cmd *cobra.Command, path string, limit time.Duration, asJSON bool)
 
 const defaultTopSample = 10 * time.Second
 
-func runTop(cmd *cobra.Command, path string, limit time.Duration, asJSON bool) error {
-	started := func() {
-		howLong := "until Ctrl-C"
-		if limit > 0 {
-			howLong = "for " + limit.String() + "; Ctrl-C to stop early"
+func runTop(cmd *cobra.Command, path string, opts report.TopOptions, asJSON bool) error {
+	if !asJSON {
+		opts.Started = func(watched []string) {
+			howLong := "until Ctrl-C"
+			if opts.Duration > 0 {
+				howLong = "for " + opts.Duration.String() + "; Ctrl-C to stop early"
+			}
+			also := ""
+			if len(watched) > 1 {
+				also = " and those mounted at " + strings.Join(watched[1:], ", ")
+			}
+			fmt.Fprintf(cmd.ErrOrStderr(), "fessup: watching the filesystem holding %s%s for growing files, %s\n", path, also, howLong)
 		}
-		fmt.Fprintf(cmd.ErrOrStderr(), "fessup: watching the filesystem holding %s for growing files, %s\n", path, howLong)
 	}
-	if asJSON {
-		started = nil
-	}
-	t, err := report.BuildTop(cmd.Context(), path, limit, started)
+	t, err := report.BuildTop(cmd.Context(), path, opts)
 	if errors.Is(err, watch.ErrNeedsRoot) {
 		return errors.New("--top needs root, because fanotify does; run it with sudo")
 	} else if err != nil {
